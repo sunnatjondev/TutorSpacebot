@@ -82,6 +82,8 @@ export async function handleUserDelete(telegramUser) {
     }
   }
 
+  await deleteRows('salary_payouts', 'teacher_id', user.id, { optional: true })
+  await deleteRows('teacher_invites', 'claimed_by', user.id, { optional: true })
   await deleteRows('billing_transactions', 'teacher_id', user.id, { optional: true })
   await deleteRows('subscriptions', 'teacher_id', user.id, { optional: true })
   await deleteRows('student_badges', 'student_id', user.id, { optional: true })
