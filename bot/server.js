@@ -12,11 +12,24 @@ import * as teacherService from './services/teacherService.js'
 import * as userService from './services/userService.js'
 import * as exportService from './services/exportService.js'
 
+import * as adminService from './services/adminService.js'
+
 // Validation schemas per route
 const validationSchemas = {
   '/api/auth/session': {},
-  '/api/auth/role': { role: { required: true, type: 'string', enum: ['teacher', 'student', 'parent'] } },
+  '/api/auth/role': { role: { required: true, type: 'string', enum: ['admin', 'teacher', 'student', 'parent'] } },
   '/api/auth/invite/join': { inviteToken: { required: true, type: 'string' } },
+  '/api/auth/teacher-invite/join': { token: { required: true, type: 'string' } },
+
+  '/api/admin/dashboard': { month: { type: 'number' }, year: { type: 'number' } },
+  '/api/admin/teachers': {},
+  '/api/admin/teachers/update': { teacherId: { required: true, type: 'uuid' }, salary_type: { type: 'string' }, salary_rate: { type: 'number' } },
+  '/api/admin/teachers/invite': { salary_type: { type: 'string' }, salary_rate: { type: 'number' } },
+  '/api/admin/rooms': {},
+  '/api/admin/rooms/create': { name: { required: true, type: 'string' }, capacity: { type: 'number' }, color: { type: 'string' } },
+  '/api/admin/rooms/delete': { roomId: { required: true, type: 'uuid' } },
+  '/api/admin/payroll': { month: { type: 'number' }, year: { type: 'number' } },
+  '/api/admin/payroll/mark-paid': { teacherId: { required: true, type: 'uuid' }, month: { required: true, type: 'number' }, year: { required: true, type: 'number' }, amount: { type: 'number' } },
 
   '/api/teacher/dashboard': { month: { type: 'number' }, year: { type: 'number' } },
   '/api/teacher/groups': {},
@@ -26,6 +39,7 @@ const validationSchemas = {
   '/api/teacher/remind-student': { paymentId: { required: true, type: 'uuid' } },
   '/api/teacher/analytics': {},
   '/api/teacher/export': { type: { type: 'string', enum: ['payments', 'students'] } },
+  '/api/teacher/my-salary': { month: { type: 'number' }, year: { type: 'number' } },
 
   '/api/groups/create': { name: { required: true, type: 'string' }, subject: { type: 'string' } },
   '/api/groups/delete': { groupId: { required: true, type: 'uuid' } },
@@ -71,6 +85,17 @@ const apiRoutes = {
   '/api/auth/session': authService.handleAuthSession,
   '/api/auth/role': authService.handleAuthRole,
   '/api/auth/invite/join': authService.handleInviteJoin,
+  '/api/auth/teacher-invite/join': authService.handleTeacherInviteJoin,
+
+  '/api/admin/dashboard': adminService.handleAdminDashboard,
+  '/api/admin/teachers': adminService.handleAdminTeachers,
+  '/api/admin/teachers/update': adminService.handleAdminUpdateTeacher,
+  '/api/admin/teachers/invite': adminService.handleAdminCreateTeacherInvite,
+  '/api/admin/rooms': adminService.handleAdminRooms,
+  '/api/admin/rooms/create': adminService.handleAdminCreateRoom,
+  '/api/admin/rooms/delete': adminService.handleAdminDeleteRoom,
+  '/api/admin/payroll': adminService.handleAdminPayroll,
+  '/api/admin/payroll/mark-paid': adminService.handleAdminMarkSalaryPaid,
 
   '/api/teacher/dashboard': teacherService.handleTeacherDashboard,
   '/api/teacher/groups': teacherService.handleTeacherGroups,
@@ -80,6 +105,7 @@ const apiRoutes = {
   '/api/teacher/remind-student': teacherService.handleTeacherRemindStudent,
   '/api/teacher/analytics': teacherService.handleTeacherAnalytics,
   '/api/teacher/export': exportService.handleTeacherExport,
+  '/api/teacher/my-salary': teacherService.handleTeacherSalary,
 
   '/api/groups/create': groupService.handleGroupCreate,
   '/api/groups/delete': groupService.handleGroupDelete,

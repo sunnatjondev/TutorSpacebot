@@ -5,7 +5,10 @@ const ru = {
     "schedule": "Расписание",
     "finance": "Финансы",
     "settings": "Настройки",
-    "analytics": "Аналитика"
+    "analytics": "Аналитика",
+    "teachers": "Учителя",
+    "rooms": "Кабинеты",
+    "salary": "Зарплата"
   },
   "common": {
     "continue": "Продолжить",

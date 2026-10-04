@@ -163,44 +163,50 @@ export async function handleInviteJoin(telegramUser, body) {
   return { ok: true, success: true, groupName: group.name, role: 'student', user: userRow, session }
 }
 
+export async function handleTeacherInviteJoin(telegramUser, body) {
+  requireServiceSupabase()
+  const token = body.token
+  if (!token) throw new Error('Invite token is required')
+
+  const now = new Date().toISOString()
+  const { data: invite, error: inviteError } = await supabase
+    .from('teacher_invites')
+    .select('*')
+    .eq('token', token)
+    .is('claimed_at', null)
+    .gt('expires_at', now)
+    .maybeSingle()
+
+  if (inviteError) throw inviteError
+  if (!invite) throw new Error('Teacher invitation is invalid or expired')
+
+  const userRow = await upsertTrustedTelegramUser(telegramUser, {
+    role: 'teacher',
+    salary_type: invite.salary_type || 'fixed',
+    salary_rate: invite.salary_rate || 0,
+  })
+
+  await supabase
+    .from('teacher_invites')
+    .update({ claimed_at: now, claimed_by: userRow.id })
+    .eq('id', invite.id)
+
+  const session = signSupabaseAppJwt(userRow)
+  return { ok: true, user: userRow, session }
+}
+
 // ─── Teacher API ───────────────────────────────────────────
 
 export async function checkTeacherSubscription(userId) {
-  requireServiceSupabase()
-  
-  const { data: sub, error } = await supabase
-    .from('subscriptions')
-    .select(`
-      id, status, expires_at, auto_renew,
-      plan:subscription_plans(slug, max_groups, max_students)
-    `)
-    .eq('teacher_id', userId)
-    .maybeSingle()
-    
-  if (error || !sub) {
-    return { active: false, plan: null }
-  }
-
-  let currentStatus = sub.status
-  const expiresAt = new Date(sub.expires_at)
-  
-  if ((currentStatus === 'active' || currentStatus === 'trial') && expiresAt < new Date()) {
-    currentStatus = 'expired'
-    await supabase.from('subscriptions').update({ status: 'expired' }).eq('id', sub.id)
-  }
-
+  // In Educational Center mode, all teachers operate under the center agreement without paywalls.
   return {
-    id: sub.id,
-    active: currentStatus === 'active' || currentStatus === 'trial',
-    status: currentStatus,
-    expires_at: sub.expires_at,
-    expiresAt,
-    auto_renew: !!sub.auto_renew,
-    plan: sub.plan,
+    active: true,
+    status: 'active',
+    plan: { slug: 'center', name_uz: 'Markaz', name_ru: 'Центр' },
     limits: {
-      maxGroups: sub.plan?.max_groups,
-      maxStudents: sub.plan?.max_students,
-    }
+      maxGroups: null,
+      maxStudents: null,
+    },
   }
 }
 

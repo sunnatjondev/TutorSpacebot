@@ -21,7 +21,7 @@ export async function getUserRowByTelegramId(telegramId) {
 
   const { data, error } = await supabase
     .from('users')
-    .select('id, role, first_name, last_name, username, photo_url, telegram_id, lesson_reminders_enabled, payment_alerts_enabled')
+    .select('id, role, first_name, last_name, username, photo_url, telegram_id, lesson_reminders_enabled, payment_alerts_enabled, salary_type, salary_rate')
     .eq('telegram_id', telegramId)
     .maybeSingle()
 
@@ -35,7 +35,7 @@ export async function getUserRowByUsername(username) {
 
   const { data, error } = await supabase
     .from('users')
-    .select('id, role, first_name, last_name, username, photo_url, telegram_id')
+    .select('id, role, first_name, last_name, username, photo_url, telegram_id, salary_type, salary_rate')
     .eq('username', normalizedUsername)
     .maybeSingle()
 
@@ -63,7 +63,7 @@ export async function upsertTrustedTelegramUser(telegramUser, overrides = {}) {
   const { data, error } = await supabase
     .from('users')
     .upsert(payload, { onConflict: 'telegram_id', ignoreDuplicates: false })
-    .select('id, telegram_id, role, first_name, last_name, username, photo_url, lesson_reminders_enabled, payment_alerts_enabled')
+    .select('id, telegram_id, role, first_name, last_name, username, photo_url, lesson_reminders_enabled, payment_alerts_enabled, salary_type, salary_rate')
     .single()
 
   if (error) throw error
@@ -76,32 +76,134 @@ export async function requireUserRow(telegramUser) {
   return userRow
 }
 
-export async function requireGroupOwner(userId, groupId) {
-  if (!groupId) throw new Error('groupId is required')
+export function requireAdmin(user) {
+  if (!user || user.role !== 'admin') {
+    const error = new Error('Forbidden: Admin access required')
+    error.status = 403
+    throw error
+  }
+  return true
+}
+
+export async function requireGroupAccess(user, groupId) {
+  if (!groupId) {
+    const err = new Error('groupId is required')
+    err.status = 400
+    throw err
+  }
+
+  const { data: group } = await supabase
+    .from('groups')
+    .select('id, teacher_id, name, subject, room_id, price_per_month, billing_day, color, schedule_template')
+    .eq('id', groupId)
+    .maybeSingle()
+
+  if (!group) {
+    const err = new Error('Group not found')
+    err.status = 404
+    throw err
+  }
+
+  if (user.role === 'admin') {
+    return group
+  }
+
+  if (user.role === 'teacher' && group.teacher_id === user.id) {
+    return group
+  }
+
+  const err = new Error('Forbidden: You do not have access to this group')
+  err.status = 403
+  throw err
+}
+
+export async function requireGroupOwner(userId, groupId, userRole = null) {
+  if (!groupId) {
+    const err = new Error('groupId is required')
+    err.status = 400
+    throw err
+  }
 
   const { data: group } = await supabase
     .from('groups')
     .select('id, teacher_id')
     .eq('id', groupId)
     .maybeSingle()
-  if (!group) throw new Error('Group not found')
-  if (group.teacher_id !== userId) throw new Error('Unauthorized: you do not own this group')
-  return group
+
+  if (!group) {
+    const err = new Error('Group not found')
+    err.status = 404
+    throw err
+  }
+
+  if (userRole === 'admin' || group.teacher_id === userId) {
+    return group
+  }
+
+  const err = new Error('Unauthorized: you do not own this group')
+  err.status = 403
+  throw err
 }
 
-export async function requireSessionOwner(userId, sessionId) {
-  if (!sessionId) throw new Error('sessionId is required')
+export async function requireSessionAccess(user, sessionId) {
+  if (!sessionId) {
+    const err = new Error('sessionId is required')
+    err.status = 400
+    throw err
+  }
+
+  const { data: session } = await supabase
+    .from('sessions')
+    .select('id, group_id, groups(id, teacher_id, name)')
+    .eq('id', sessionId)
+    .maybeSingle()
+
+  if (!session) {
+    const err = new Error('Session not found')
+    err.status = 404
+    throw err
+  }
+
+  if (user.role === 'admin') {
+    return session
+  }
+
+  if (user.role === 'teacher' && session.groups?.teacher_id === user.id) {
+    return session
+  }
+
+  const err = new Error('Forbidden: You do not have access to this session')
+  err.status = 403
+  throw err
+}
+
+export async function requireSessionOwner(userId, sessionId, userRole = null) {
+  if (!sessionId) {
+    const err = new Error('sessionId is required')
+    err.status = 400
+    throw err
+  }
 
   const { data: session } = await supabase
     .from('sessions')
     .select('id, group_id, groups(teacher_id)')
     .eq('id', sessionId)
     .maybeSingle()
-  if (!session) throw new Error('Session not found')
-  if (session.groups?.teacher_id !== userId) throw new Error('Unauthorized: you do not own this session')
-  return session
-}
 
+  if (!session) {
+    const err = new Error('Session not found')
+    err.status = 404
+    throw err
+  }
+
+  if (userRole === 'admin' || session.groups?.teacher_id === userId) {
+    return session
+  }
+
+  const err = new Error('Unauthorized: you do not own this session')
+  err.status = 403
+  throw err
+}
 
 export async function requireGroupMember(studentId, groupId) {
   if (!studentId) throw new Error('studentId is required')

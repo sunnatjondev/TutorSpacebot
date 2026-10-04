@@ -6,15 +6,26 @@ import {
   CalendarDays,
   Wallet,
   Settings,
+  GraduationCap,
+  Building2,
+  Coins,
 } from 'lucide-react'
 import { useI18n } from '../../i18n/index.jsx'
 import { useTelegram } from '../../hooks/useTelegram'
+
+const adminPaths = [
+  { icon: LayoutDashboard, path: '/admin/home', key: 'nav.home' },
+  { icon: GraduationCap, path: '/admin/teachers', key: 'nav.teachers' },
+  { icon: Building2, path: '/admin/rooms', key: 'nav.rooms' },
+  { icon: Wallet, path: '/admin/finance', key: 'nav.finance' },
+  { icon: Settings, path: '/teacher/settings', key: 'nav.settings' },
+]
 
 const teacherPaths = [
   { icon: LayoutDashboard, path: '/teacher/home', key: 'nav.home' },
   { icon: Users, path: '/teacher/groups', key: 'nav.groups' },
   { icon: CalendarDays, path: '/teacher/schedule', key: 'nav.schedule' },
-  { icon: Wallet, path: '/teacher/finance', key: 'nav.finance' },
+  { icon: Coins, path: '/teacher/salary', key: 'nav.salary' },
   { icon: Settings, path: '/teacher/settings', key: 'nav.settings' },
 ]
 
@@ -36,7 +47,11 @@ export function BottomNav({ role = 'teacher' }) {
   const location = useLocation()
   const { t } = useI18n()
   const { haptic, tg } = useTelegram()
-  const tabs = role === 'teacher' ? teacherPaths : (role === 'parent' ? parentPaths : studentPaths)
+
+  let tabs = teacherPaths
+  if (role === 'admin') tabs = adminPaths
+  else if (role === 'parent') tabs = parentPaths
+  else if (role === 'student') tabs = studentPaths
 
 
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false)

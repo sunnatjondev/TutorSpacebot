@@ -5,7 +5,10 @@ const uz = {
     "schedule": "Dars jadvali",
     "finance": "Moliya",
     "settings": "Sozlamalar",
-    "analytics": "Tahlil"
+    "analytics": "Tahlil",
+    "teachers": "O'qituvchilar",
+    "rooms": "Xonalar",
+    "salary": "Maosh"
   },
   "common": {
     "continue": "Davom etish",

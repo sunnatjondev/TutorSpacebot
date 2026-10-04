@@ -31,10 +31,12 @@ export default function RouteGuard({ role, children }) {
         return
       }
 
+        const allowedRoles = Array.isArray(role) ? role : [role]
+
         // Fast path to avoid API calls on every page transition
         const savedRole = localStorage.getItem(LS_ROLE_KEY)
         const savedTgId = localStorage.getItem(LS_TG_ID_KEY)
-        if (savedRole === role && savedTgId === String(user.id)) {
+        if (allowedRoles.includes(savedRole) && savedTgId === String(user.id)) {
           setStatus('allowed')
           return
         }
@@ -43,7 +45,7 @@ export default function RouteGuard({ role, children }) {
         const dbUser = await upsertTelegramUser(user)
         if (cancelled) return
 
-        if (dbUser?.role === role) {
+        if (allowedRoles.includes(dbUser?.role)) {
           localStorage.setItem(LS_ROLE_KEY, dbUser.role)
           localStorage.setItem(LS_TG_ID_KEY, String(user.id))
           setStatus('allowed')
@@ -58,7 +60,7 @@ export default function RouteGuard({ role, children }) {
         if (!isBackendConfigured) {
           const savedRole = localStorage.getItem(LS_ROLE_KEY)
           const savedTgId = localStorage.getItem(LS_TG_ID_KEY)
-          setStatus(savedRole === role && savedTgId === String(user.id) ? 'allowed' : 'denied')
+          setStatus(allowedRoles.includes(savedRole) && savedTgId === String(user.id) ? 'allowed' : 'denied')
           return
         }
 

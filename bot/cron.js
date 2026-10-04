@@ -247,11 +247,9 @@ export function startCronJobs(bot, supabase) {
   }, 60 * 60000) // Check every hour
 
   // ==========================================
-  // 3. SUBSCRIPTION EXPIRATION ALERTS (Runs every hour)
+  // 3. SUBSCRIPTION EXPIRATION ALERTS (Disabled for Educational Center mode)
   // ==========================================
-  startSafeInterval('Subscription alert cron', async () => {
-    await runSubscriptionReminder(bot, supabase, claimNotification)
-  }, 60 * 60000) // Check every hour
+  // In Center mode, offline contract is used — no SaaS in-app expiry alerts needed.
 
   // ==========================================
   // 4. AUTO BILLING (Runs hourly; creates monthly payment rows on billing day)

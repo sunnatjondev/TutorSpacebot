@@ -17,6 +17,10 @@ const TeacherSettings = lazy(() => import('./pages/teacher/TeacherSettings'))
 const TeacherAnalytics = lazy(() => import('./pages/teacher/TeacherAnalytics'))
 const Subscription = lazy(() => import('./pages/teacher/Subscription'))
 const AddStudent = lazy(() => import('./pages/teacher/AddStudent'))
+const TeacherSalary = lazy(() => import('./pages/teacher/TeacherSalary'))
+const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'))
+const TeacherManagement = lazy(() => import('./pages/admin/TeacherManagement'))
+const RoomManagement = lazy(() => import('./pages/admin/RoomManagement'))
 const StudentDashboard = lazy(() => import('./pages/student/StudentDashboard'))
 const StudentGroups = lazy(() => import('./pages/student/StudentGroups'))
 const StudentSchedule = lazy(() => import('./pages/student/StudentSchedule'))
@@ -85,7 +89,8 @@ function AuthGate() {
             localStorage.setItem(LS_TG_ID_KEY, currentTgId)
             
             let targetPath = '/student/home'
-            if (dbUser.role === 'teacher') targetPath = '/teacher/home'
+            if (dbUser.role === 'admin') targetPath = '/admin/home'
+            else if (dbUser.role === 'teacher') targetPath = '/teacher/home'
             else if (dbUser.role === 'parent') targetPath = '/parent/home'
 
             navigate(targetPath, { replace: true })
@@ -99,7 +104,8 @@ function AuthGate() {
 
       if (savedRole && savedTgId && currentTgId && savedTgId === currentTgId) {
         let targetPath = '/student/home'
-        if (savedRole === 'teacher') targetPath = '/teacher/home'
+        if (savedRole === 'admin') targetPath = '/admin/home'
+        else if (savedRole === 'teacher') targetPath = '/teacher/home'
         else if (savedRole === 'parent') targetPath = '/parent/home'
 
         navigate(targetPath, { replace: true })
@@ -172,15 +178,27 @@ export default function App() {
         <Routes>
           <Route path="/" element={<AuthGate />} />
 
-          <Route path="/teacher/home" element={<RouteGuard role="teacher"><TeacherDashboard /></RouteGuard>} />
-          <Route path="/teacher/groups" element={<RouteGuard role="teacher"><TeacherGroups /></RouteGuard>} />
-          <Route path="/teacher/groups/:id" element={<RouteGuard role="teacher"><GroupDetail /></RouteGuard>} />
-          <Route path="/teacher/schedule" element={<RouteGuard role="teacher"><TeacherSchedule /></RouteGuard>} />
-          <Route path="/teacher/finance" element={<RouteGuard role="teacher"><TeacherFinance /></RouteGuard>} />
-          <Route path="/teacher/analytics" element={<RouteGuard role="teacher"><TeacherAnalytics /></RouteGuard>} />
-          <Route path="/teacher/settings" element={<RouteGuard role="teacher"><TeacherSettings /></RouteGuard>} />
-          <Route path="/teacher/subscription" element={<RouteGuard role="teacher"><Subscription /></RouteGuard>} />
-          <Route path="/teacher/add-student" element={<RouteGuard role="teacher"><AddStudent /></RouteGuard>} />
+          {/* Admin Routes */}
+          <Route path="/admin/home" element={<RouteGuard role="admin"><AdminDashboard /></RouteGuard>} />
+          <Route path="/admin/teachers" element={<RouteGuard role="admin"><TeacherManagement /></RouteGuard>} />
+          <Route path="/admin/rooms" element={<RouteGuard role="admin"><RoomManagement /></RouteGuard>} />
+          <Route path="/admin/finance" element={<RouteGuard role="admin"><TeacherFinance /></RouteGuard>} />
+          <Route path="/admin/analytics" element={<RouteGuard role="admin"><TeacherAnalytics /></RouteGuard>} />
+          <Route path="/admin/groups" element={<RouteGuard role="admin"><TeacherGroups /></RouteGuard>} />
+          <Route path="/admin/groups/:id" element={<RouteGuard role="admin"><GroupDetail /></RouteGuard>} />
+          <Route path="/admin/settings" element={<RouteGuard role="admin"><TeacherSettings /></RouteGuard>} />
+
+          {/* Teacher Routes */}
+          <Route path="/teacher/home" element={<RouteGuard role={['teacher', 'admin']}><TeacherDashboard /></RouteGuard>} />
+          <Route path="/teacher/groups" element={<RouteGuard role={['teacher', 'admin']}><TeacherGroups /></RouteGuard>} />
+          <Route path="/teacher/groups/:id" element={<RouteGuard role={['teacher', 'admin']}><GroupDetail /></RouteGuard>} />
+          <Route path="/teacher/schedule" element={<RouteGuard role={['teacher', 'admin']}><TeacherSchedule /></RouteGuard>} />
+          <Route path="/teacher/salary" element={<RouteGuard role={['teacher', 'admin']}><TeacherSalary /></RouteGuard>} />
+          <Route path="/teacher/finance" element={<RouteGuard role={['teacher', 'admin']}><TeacherFinance /></RouteGuard>} />
+          <Route path="/teacher/analytics" element={<RouteGuard role={['teacher', 'admin']}><TeacherAnalytics /></RouteGuard>} />
+          <Route path="/teacher/settings" element={<RouteGuard role={['teacher', 'admin']}><TeacherSettings /></RouteGuard>} />
+          <Route path="/teacher/add-student" element={<RouteGuard role={['teacher', 'admin']}><AddStudent /></RouteGuard>} />
+          <Route path="/teacher/subscription" element={<Navigate to="/teacher/home" replace />} />
 
           <Route path="/student/home" element={<RouteGuard role="student"><StudentDashboard /></RouteGuard>} />
           <Route path="/student/groups" element={<RouteGuard role="student"><StudentGroups /></RouteGuard>} />

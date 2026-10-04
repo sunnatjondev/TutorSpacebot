@@ -16,6 +16,7 @@ import {
   createBillingOrder,
   toggleAutoRenew,
   fetchTeacherExport,
+  fetchTeacherSalary,
 } from '../../lib/backend'
 
 export function useTeacherDashboard(telegramId, month, year) {
@@ -236,3 +237,12 @@ export function useExportData() {
     }
   })
 }
+
+export function useTeacherSalary(telegramId, month, year) {
+  return useQuery({
+    queryKey: ['teacher-salary', telegramId, month, year],
+    queryFn: () => fetchTeacherSalary(month, year),
+    enabled: !!telegramId,
+  })
+}
+

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { GraduationCap, ArrowRight } from 'lucide-react'
+import { Building2, GraduationCap, User, ArrowRight } from 'lucide-react'
 import { useTelegram } from '../hooks/useTelegram'
 import { useI18n } from '../i18n/index.jsx'
 import { saveUserRole } from '../hooks/api/auth'
@@ -9,16 +9,40 @@ import { LS_ROLE_KEY, LS_TG_ID_KEY } from '../lib/constants'
 export default function RoleSelection() {
   const navigate = useNavigate()
   const { user, haptic, tg } = useTelegram()
-  const { t } = useI18n()
+  const { lang, t } = useI18n()
+  const [selectedRole, setSelectedRole] = useState('admin')
   const [saving, setSaving] = useState(false)
 
   const displayName = user?.first_name || 'User'
+
+  const roles = [
+    {
+      id: 'admin',
+      title: lang === 'ru' ? 'Руководитель / Администратор' : 'Markaz rahbari (Admin)',
+      desc: lang === 'ru' ? 'Управление центром, учителями, кассой и кабинетами' : 'Markaz, o\'qituvchilar, kassa va xonalarni boshqarish',
+      icon: Building2,
+      targetPath: '/admin/home',
+    },
+    {
+      id: 'teacher',
+      title: lang === 'ru' ? 'Преподаватель' : 'O\'qituvchi',
+      desc: lang === 'ru' ? 'Проведение уроков, журнал посещаемости, моя зарплата' : 'Dars o\'tish, davomat olish va oylik maoshni ko\'rish',
+      icon: GraduationCap,
+      targetPath: '/teacher/home',
+    },
+    {
+      id: 'student',
+      title: lang === 'ru' ? 'Ученик' : 'O\'quvchi',
+      desc: lang === 'ru' ? 'Мое расписание, домашние задания и баланс' : 'Mening dars jadvalim, vazifalar va to\'lovlarim',
+      icon: User,
+      targetPath: '/student/home',
+    },
+  ]
 
   const handleContinue = async () => {
     haptic?.medium()
     setSaving(true)
 
-    const selectedRole = 'teacher'
     let finalRole = selectedRole
 
     if (user?.id) {
@@ -28,7 +52,7 @@ export default function RoleSelection() {
       } catch (error) {
         console.warn('[Auth] Supabase role save:', error)
         haptic?.error()
-        const message = error?.message || "Tizimga kirib bo'lmadi. Iltimos, qayta urinib ko'ring."
+        const message = error?.message || (lang === 'ru' ? 'Ошибка входа' : "Tizimga kirib bo'lmadi")
         if (tg?.showAlert) {
           tg.showAlert(message)
         } else {
@@ -43,43 +67,70 @@ export default function RoleSelection() {
     }
 
     setSaving(false)
-    navigate('/teacher/home', { replace: true })
+    const target = roles.find((r) => r.id === finalRole)?.targetPath || '/student/home'
+    navigate(target, { replace: true })
   }
 
   return (
-    <div className="min-h-screen bg-surface-lowest flex flex-col items-center justify-between px-5 py-12 animate-fade-in">
-      {/* Top Welcome Section */}
-      <div className="flex flex-col items-center gap-6 mt-16 flex-1 justify-center">
-        {/* Logo Icon Area */}
-        <div className="relative flex items-center justify-center w-24 h-24 mb-4">
-          <div className="absolute inset-0 bg-brand/10 rounded-full animate-pulse-slow" />
-          <div className="absolute inset-2 bg-gradient-to-tr from-brand to-brand-variant rounded-full opacity-20 blur-sm" />
-          <div className="relative flex items-center justify-center w-16 h-16 bg-surface rounded-full shadow-glow-sm border border-brand/20">
-            <GraduationCap size={36} className="text-brand" />
-          </div>
-        </div>
+    <div className="min-h-screen bg-surface-lowest flex flex-col justify-between px-5 py-10 animate-fade-in text-on-surface">
+      {/* Top Welcome */}
+      <div className="pt-6">
+        <p className="text-xs font-bold uppercase tracking-wider text-brand">
+          {lang === 'ru' ? `Привет, ${displayName}!` : `Salom, ${displayName}!`}
+        </p>
+        <h1 className="mt-1 text-2xl font-extrabold text-on-surface tracking-tight">
+          {lang === 'ru' ? 'Выберите вашу роль' : 'Tizimdagi rolingizni tanlang'}
+        </h1>
+        <p className="mt-1.5 text-xs text-on-surface-variant">
+          {lang === 'ru'
+            ? 'Выберите назначение для настройки рабочего пространства'
+            : 'O\'quv markazida ishlash uchun mos bo\'limni tanlang'}
+        </p>
 
-        <div className="text-center space-y-4 max-w-sm">
-          <p className="text-primary font-bold text-sm tracking-wide uppercase">
-            {t('role.greeting', { name: displayName })}
-          </p>
-          <h1 className="text-3xl font-extrabold text-on-surface leading-tight tracking-tight">
-            {t('role.welcomeTitle')}
-          </h1>
-          <p className="text-on-surface-variant text-sm leading-relaxed">
-            {t('role.welcomeSubtitle')}
-          </p>
+        {/* Roles list */}
+        <div className="mt-6 space-y-3">
+          {roles.map((r) => {
+            const Icon = r.icon
+            const isSelected = selectedRole === r.id
+
+            return (
+              <div
+                key={r.id}
+                onClick={() => {
+                  haptic?.selection()
+                  setSelectedRole(r.id)
+                }}
+                className={`cursor-pointer rounded-3xl border p-4.5 transition-all flex items-start gap-3.5 ${
+                  isSelected
+                    ? 'border-brand bg-brand/10 shadow-sm'
+                    : 'border-outline-variant/40 bg-surface-container-low hover:border-outline-variant'
+                }`}
+              >
+                <div
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
+                    isSelected ? 'bg-brand text-on-brand' : 'bg-surface-container text-on-surface-variant'
+                  }`}
+                >
+                  <Icon size={22} />
+                </div>
+                <div className="flex-1">
+                  <h3 className="text-sm font-bold text-on-surface">{r.title}</h3>
+                  <p className="mt-0.5 text-xs text-on-surface-variant leading-relaxed">{r.desc}</p>
+                </div>
+              </div>
+            )
+          })}
         </div>
       </div>
 
-      {/* Action Button Section */}
-      <div className="w-full max-w-sm mt-8">
+      {/* Continue button */}
+      <div className="pt-6">
         <button
           onClick={handleContinue}
           disabled={saving}
-          className="m3-btn-filled w-full py-4 rounded-full flex items-center justify-center gap-2 active:scale-95 transition-all duration-200"
+          className="m3-btn-filled w-full py-4 rounded-full flex items-center justify-center gap-2 active:scale-95 transition-all shadow-md"
         >
-          <span>{saving ? t('common.loading') : t('role.getStarted')}</span>
+          <span>{saving ? (lang === 'ru' ? 'Загрузка...' : 'Yuklanmoqda...') : (lang === 'ru' ? 'Продолжить' : 'Davom etish')}</span>
           {!saving && <ArrowRight size={18} />}
         </button>
       </div>

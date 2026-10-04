@@ -253,11 +253,60 @@ bot.onText(/\/start/, async (msg) => {
     }
   }
 
+  if (startParam && startParam.startsWith('join_teacher_') && supabase) {
+    const token = startParam.replace('join_teacher_', '')
+    try {
+      const now = new Date().toISOString()
+      const { data: invite, error: inviteError } = await supabase
+        .from('teacher_invites')
+        .select('*')
+        .eq('token', token)
+        .is('claimed_at', null)
+        .gt('expires_at', now)
+        .maybeSingle()
+
+      if (inviteError || !invite) {
+        await bot.sendMessage(chat.id, lang === 'ru' ? '⚠️ Приглашение не найдено или срок его действия истек.' : '⚠️ O\'qituvchi taklifnomasi topilmadi yoki muddati tugagan.')
+        return
+      }
+
+      userRow = await upsertTrustedTelegramUser(user, {
+        role: 'teacher',
+        salary_type: invite.salary_type || 'fixed',
+        salary_rate: invite.salary_rate || 0,
+      })
+
+      await supabase
+        .from('teacher_invites')
+        .update({ claimed_at: now, claimed_by: userRow.id })
+        .eq('id', invite.id)
+
+      const welcomeMsg = lang === 'ru'
+        ? `👨‍🏫 <b>Добро пожаловать в команду, ${escapeHtml(user.first_name)}!</b>\n\nВы успешно подключены как преподаватель учебного центра.`
+        : `👨‍🏫 <b>Jamoaga xush kelibsiz, ${escapeHtml(user.first_name)}!</b>\n\nSiz o'quv markaziga o'qituvchi sifatida muvaffaqiyatli biriktirildingiz.`
+
+      await bot.sendMessage(chat.id, welcomeMsg, {
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[{ text: t(lang, 'open_app'), web_app: { url: WEBAPP_URL } }]],
+        },
+      })
+      return
+    } catch (err) {
+      console.error('Teacher invite error:', err)
+      await bot.sendMessage(chat.id, t(lang, 'error_occurred'))
+      return
+    }
+  }
 
   try {
     if (supabase) {
+      const isAdmin = ADMIN_TELEGRAM_ID && Number(user.id) === ADMIN_TELEGRAM_ID
+      const initialPayload = buildTelegramUserPayload(user)
+      if (isAdmin) initialPayload.role = 'admin'
+
       await supabase.from('users').upsert(
-        buildTelegramUserPayload(user),
+        initialPayload,
         { onConflict: 'telegram_id', ignoreDuplicates: false }
       )
     }

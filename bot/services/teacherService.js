@@ -663,3 +663,88 @@ export async function handleTeacherAnalytics(telegramUser) {
     topDebtors
   }
 }
+
+export async function handleTeacherSalary(telegramUser, body = {}) {
+  requireServiceSupabase()
+  await autoCompleteExpiredSessions(supabase)
+  const user = await requireUserRow(telegramUser)
+
+  if (user.role !== 'teacher' && user.role !== 'admin') {
+    const err = new Error('Forbidden: Teacher access required')
+    err.status = 403
+    throw err
+  }
+
+  const now = new Date()
+  const targetYear = Number(body.year) || now.getFullYear()
+  const targetMonth = Number(body.month) || (now.getMonth() + 1)
+
+  const monthStart = new Date(targetYear, targetMonth - 1, 1).toISOString()
+  const monthEnd = new Date(targetYear, targetMonth, 0, 23, 59, 59, 999).toISOString()
+
+  // Find all groups belonging strictly to this teacher
+  const { data: groups, error: groupsError } = await supabase
+    .from('groups')
+    .select('id, name, subject')
+    .eq('teacher_id', user.id)
+
+  if (groupsError) throw groupsError
+  const groupIds = (groups || []).map(g => g.id)
+
+  let lessonsCount = 0
+  let totalRevenue = 0
+
+  if (groupIds.length > 0) {
+    const { count } = await supabase
+      .from('sessions')
+      .select('id', { count: 'exact', head: true })
+      .in('group_id', groupIds)
+      .eq('status', 'done')
+      .gte('scheduled_at', monthStart)
+      .lte('scheduled_at', monthEnd)
+
+    lessonsCount = count || 0
+
+    const { data: payments } = await supabase
+      .from('payments')
+      .select('amount')
+      .in('group_id', groupIds)
+      .eq('status', 'paid')
+      .eq('period_month', targetMonth)
+      .eq('period_year', targetYear)
+
+    totalRevenue = (payments || []).reduce((sum, p) => sum + (p.amount || 0), 0)
+  }
+
+  const rate = user.salary_rate || 0
+  const type = user.salary_type || 'fixed'
+  let calculatedAmount = 0
+
+  if (type === 'percent') {
+    calculatedAmount = Math.round(totalRevenue * (rate / 100))
+  } else {
+    calculatedAmount = lessonsCount * rate
+  }
+
+  const { data: payout } = await supabase
+    .from('salary_payouts')
+    .select('*')
+    .eq('teacher_id', user.id)
+    .eq('period_month', targetMonth)
+    .eq('period_year', targetYear)
+    .maybeSingle()
+
+  return {
+    ok: true,
+    month: targetMonth,
+    year: targetYear,
+    salary_type: type,
+    salary_rate: rate,
+    lessonsCount,
+    totalRevenue,
+    calculatedAmount,
+    status: payout?.status || 'pending',
+    paid_at: payout?.paid_at || null,
+    groups: groups || [],
+  }
+}

@@ -241,7 +241,55 @@ export function remindStudent(paymentId) {
   return requestBackend('/api/teacher/remind-student', { paymentId })
 }
 
-// ─── Billing API ──────────────────────────────────────────
+// ─── Center Admin API ──────────────────────────────────────
+
+export function fetchAdminDashboard(month, year) {
+  return requestBackend('/api/admin/dashboard', { month, year })
+}
+
+export function fetchAdminTeachers() {
+  return requestBackend('/api/admin/teachers')
+}
+
+export function updateAdminTeacher({ teacherId, salary_type, salary_rate }) {
+  return requestBackend('/api/admin/teachers/update', { teacherId, salary_type, salary_rate })
+}
+
+export function createAdminTeacherInvite({ salary_type, salary_rate }) {
+  return requestBackend('/api/admin/teachers/invite', { salary_type, salary_rate })
+}
+
+export function fetchAdminRooms() {
+  return requestBackend('/api/admin/rooms')
+}
+
+export function createAdminRoom({ name, capacity, color }) {
+  return requestBackend('/api/admin/rooms/create', { name, capacity, color })
+}
+
+export function deleteAdminRoom(roomId) {
+  return requestBackend('/api/admin/rooms/delete', { roomId })
+}
+
+export function fetchAdminPayroll(month, year) {
+  return requestBackend('/api/admin/payroll', { month, year })
+}
+
+export function markAdminSalaryPaid({ teacherId, month, year, amount }) {
+  return requestBackend('/api/admin/payroll/mark-paid', { teacherId, month, year, amount })
+}
+
+export function joinTeacherInvite(token) {
+  return requestBackend('/api/auth/teacher-invite/join', { token })
+}
+
+// ─── Teacher Salary API ───────────────────────────────────
+
+export function fetchTeacherSalary(month, year) {
+  return requestBackend('/api/teacher/my-salary', { month, year })
+}
+
+// ─── Billing API (Legacy stubs) ───────────────────────────
 
 export function fetchBillingStatus() {
   return requestBackend('/api/billing/status')
@@ -254,3 +302,4 @@ export function createBillingOrder({ planId }) {
 export function toggleAutoRenew(autoRenew) {
   return requestBackend('/api/billing/auto-renew', { autoRenew })
 }
+

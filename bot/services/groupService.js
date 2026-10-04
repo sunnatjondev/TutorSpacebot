@@ -8,26 +8,28 @@ export async function handleGroupCreate(telegramUser, body) {
   requireServiceSupabase()
   const user = await requireUserRow(telegramUser)
 
-  if (user.role !== 'teacher') throw new Error('Only teachers can create groups')
+  if (user.role !== 'teacher' && user.role !== 'admin') {
+    const err = new Error('Only teachers and administrators can create groups')
+    err.status = 403
+    throw err
+  }
   if (!body.name || !body.name.trim()) throw new Error('Group name is required')
 
-  const sub = await checkTeacherSubscription(user.id)
-  if (!sub.active) throw new Error('subscription_expired')
-  
-  if (sub.limits.maxGroups) {
-    const { count } = await supabase.from('groups').select('id', { count: 'exact', head: true }).eq('teacher_id', user.id)
-    if (count >= sub.limits.maxGroups) throw new Error('plan_limit_reached')
-  }
+  const assignedTeacherId = (user.role === 'admin' && body.teacherId) ? body.teacherId : user.id
 
   const { data, error } = await supabase
     .from('groups')
     .insert({
-      name: body.name,
+      name: body.name.trim(),
       subject: body.subject || null,
-      teacher_id: user.id,
+      teacher_id: assignedTeacherId,
+      room_id: body.roomId || null,
+      price_per_month: Number(body.price_per_month) || 0,
+      billing_day: Number(body.billing_day) || 1,
+      color: body.color || 'purple',
       invite_token: generateInviteToken(),
     })
-    .select('id, teacher_id, name, subject, invite_token, color, created_at')
+    .select('id, teacher_id, name, subject, room_id, invite_token, color, created_at')
     .single()
 
   if (error) throw error
@@ -37,9 +39,9 @@ export async function handleGroupCreate(telegramUser, body) {
 export async function handleGroupDelete(telegramUser, body) {
   requireServiceSupabase()
   const user = await requireUserRow(telegramUser)
-  await requireGroupOwner(user.id, body.groupId)
+  await requireGroupOwner(user.id, body.groupId, user.role)
 
-  const { error } = await supabase.from('groups').delete().eq('id', body.groupId).eq('teacher_id', user.id)
+  const { error } = await supabase.from('groups').delete().eq('id', body.groupId)
   if (error) throw error
   return { ok: true }
 }
@@ -47,23 +49,24 @@ export async function handleGroupDelete(telegramUser, body) {
 export async function handleGroupUpdate(telegramUser, body) {
   requireServiceSupabase()
   const user = await requireUserRow(telegramUser)
-  await requireGroupOwner(user.id, body.groupId)
+  await requireGroupOwner(user.id, body.groupId, user.role)
 
   const payload = {}
   if (body.name) payload.name = body.name.trim()
   if (body.subject) payload.subject = body.subject
   if (body.color) payload.color = body.color
   if (body.telegram_group_link !== undefined) payload.telegram_group_link = body.telegram_group_link
-  if (body.billing_day !== undefined) payload.billing_day = body.billing_day
-  if (body.price_per_month !== undefined) payload.price_per_month = body.price_per_month
+  if (body.billing_day !== undefined) payload.billing_day = Number(body.billing_day)
+  if (body.price_per_month !== undefined) payload.price_per_month = Number(body.price_per_month)
   if (body.schedule_template !== undefined) payload.schedule_template = body.schedule_template
+  if (body.roomId !== undefined) payload.room_id = body.roomId || null
+  if (user.role === 'admin' && body.teacherId) payload.teacher_id = body.teacherId
 
   const { data, error } = await supabase
     .from('groups')
     .update(payload)
     .eq('id', body.groupId)
-    .eq('teacher_id', user.id)
-    .select('id, teacher_id, name, subject, color, telegram_group_link, billing_day, price_per_month, schedule_template, invite_token, created_at')
+    .select('id, teacher_id, name, subject, color, telegram_group_link, billing_day, price_per_month, schedule_template, room_id, invite_token, created_at')
     .single()
 
   if (error) throw error
@@ -75,7 +78,7 @@ export async function handleGroupDetail(telegramUser, body) {
   const user = await requireUserRow(telegramUser)
 
   const groupId = body.groupId
-  await requireGroupOwner(user.id, groupId)
+  await requireGroupOwner(user.id, groupId, user.role)
 
   const [
     { data: group, error: groupError },
@@ -84,7 +87,7 @@ export async function handleGroupDetail(telegramUser, body) {
   ] = await Promise.all([
     supabase
       .from('groups')
-      .select('id, name, subject, color, telegram_group_link, billing_day, price_per_month, schedule_template, invite_token, group_members(count)')
+      .select('id, name, subject, color, room_id, telegram_group_link, billing_day, price_per_month, schedule_template, invite_token, group_members(count)')
       .eq('id', groupId)
       .maybeSingle(),
     supabase
@@ -128,7 +131,7 @@ export async function handleGroupDetail(telegramUser, body) {
 export async function handleGroupHomework(telegramUser, body) {
   requireServiceSupabase()
   const user = await requireUserRow(telegramUser)
-  await requireGroupOwner(user.id, body.groupId)
+  await requireGroupOwner(user.id, body.groupId, user.role)
 
   const { data, error } = await supabase
     .from('homework')
@@ -159,15 +162,16 @@ export async function handleGroupHomeworkDelete(telegramUser, body) {
   requireServiceSupabase()
   const user = await requireUserRow(telegramUser)
 
-  // Verify that the teacher owns the group
   const { data: homework } = await supabase
     .from('homework')
     .select('group_id, groups(teacher_id)')
     .eq('id', body.homeworkId)
     .single()
 
-  if (!homework || homework.groups?.teacher_id !== user.id) {
-    throw new Error('Homework not found or unauthorized')
+  if (!homework || (user.role !== 'admin' && homework.groups?.teacher_id !== user.id)) {
+    const err = new Error('Homework not found or unauthorized')
+    err.status = 403
+    throw err
   }
 
   const { error } = await supabase.from('homework').delete().eq('id', body.homeworkId)
@@ -178,10 +182,7 @@ export async function handleGroupHomeworkDelete(telegramUser, body) {
 export async function handleHomeworkCreate(telegramUser, body) {
   requireServiceSupabase()
   const user = await requireUserRow(telegramUser)
-  const sub = await checkTeacherSubscription(user.id)
-  if (!sub.active) throw new Error('subscription_expired')
-
-  await requireGroupOwner(user.id, body.groupId)
+  await requireGroupOwner(user.id, body.groupId, user.role)
 
   const { data, error } = await supabase
     .from('homework')
@@ -220,7 +221,7 @@ export async function handleHomeworkCreate(telegramUser, body) {
 export async function handleAttendanceSave(telegramUser, body) {
   requireServiceSupabase()
   const user = await requireUserRow(telegramUser)
-  const session = await requireSessionOwner(user.id, body.sessionId)
+  const session = await requireSessionOwner(user.id, body.sessionId, user.role)
   await requireGroupMember(body.studentId, session.group_id)
 
   const { error } = await supabase
@@ -273,25 +274,15 @@ export async function handleAttendanceSave(telegramUser, body) {
   return { ok: true }
 }
 
-
 // ─── Student Management API ───────────────────────────────
 
 export async function handleStudentCreate(telegramUser, body) {
   requireServiceSupabase()
   const teacher = await requireUserRow(telegramUser)
-  if (teacher.role !== 'teacher') throw new Error('Only teachers can add students')
-
-  const sub = await checkTeacherSubscription(teacher.id)
-  if (!sub.active) throw new Error('subscription_expired')
-
-  if (sub.limits.maxStudents) {
-    const { data: groups } = await supabase.from('groups').select('id').eq('teacher_id', teacher.id)
-    if (groups && groups.length > 0) {
-      const groupIds = groups.map(g => g.id)
-      const { data: members } = await supabase.from('group_members').select('student_id').in('group_id', groupIds)
-      const uniqueStudents = new Set((members || []).map(m => m.student_id)).size
-      if (uniqueStudents >= sub.limits.maxStudents) throw new Error('plan_limit_reached')
-    }
+  if (teacher.role !== 'teacher' && teacher.role !== 'admin') {
+    const err = new Error('Only teachers and administrators can add students')
+    err.status = 403
+    throw err
   }
 
   const normalizedName = normalizeOptionalText(body.name)
@@ -300,17 +291,24 @@ export async function handleStudentCreate(telegramUser, body) {
   const normalizedGroupIds = Array.from(new Set((body.groupIds || []).filter(Boolean)))
   if (!normalizedGroupIds.length) throw new Error('Kamida bitta guruh tanlang.')
 
-  const { data: ownedGroups, error: ownedGroupsError } = await supabase
+  let ownedGroupsQuery = supabase
     .from('groups')
     .select('id')
-    .eq('teacher_id', teacher.id)
     .in('id', normalizedGroupIds)
+
+  if (teacher.role !== 'admin') {
+    ownedGroupsQuery = ownedGroupsQuery.eq('teacher_id', teacher.id)
+  }
+
+  const { data: ownedGroups, error: ownedGroupsError } = await ownedGroupsQuery
 
   if (ownedGroupsError) throw ownedGroupsError
 
   const ownedGroupIds = new Set((ownedGroups || []).map((group) => group.id))
   if (ownedGroupIds.size !== normalizedGroupIds.length) {
-    throw new Error('Unauthorized: one or more groups do not belong to you')
+    const err = new Error('Unauthorized: one or more groups do not belong to you')
+    err.status = 403
+    throw err
   }
 
   const normalizedContact = normalizeOptionalText(body.contact)
