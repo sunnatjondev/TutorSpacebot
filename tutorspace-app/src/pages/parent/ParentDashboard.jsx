@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { AlertCircle, BookOpen, Wallet, CheckCircle, CheckCircle2, CalendarDays, Users, Sparkles, ChevronRight, Clock } from 'lucide-react'
 import { BottomNav } from '../../components/layout/BottomNav'
 import { Avatar } from '../../components/ui/Avatar'
+import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
@@ -53,10 +54,10 @@ export default function ParentDashboard() {
 
   // 2. Fetch data for selected child
   const isDemo = demoMode && (!realChildren || realChildren.length === 0)
-  const { data: realDash, isLoading: loadingDash } = useStudentDashboard(user?.id, isDemo ? null : selectedChildId)
-  const { data: realHomeworks, isLoading: loadingHw } = useStudentHomework(user?.id, isDemo ? null : selectedChildId)
-  const { data: realPayments, isLoading: loadingPayments } = useStudentPayments(user?.id, isDemo ? null : selectedChildId)
-  const { data: realSessions, isLoading: loadingSchedule } = useStudentSchedule(user?.id, weekStartKey, isDemo ? null : selectedChildId)
+  const { data: realDash, isLoading: loadingDash, isError: dashError, error: dashErr, refetch: refetchDash, isFetching: fetchingDash } = useStudentDashboard(user?.id, isDemo ? null : selectedChildId)
+  const { data: realHomeworks, isLoading: loadingHw, isError: hwError, error: hwErr, refetch: refetchHw, isFetching: fetchingHw } = useStudentHomework(user?.id, isDemo ? null : selectedChildId)
+  const { data: realPayments, isLoading: loadingPayments, isError: payError, error: payErr, refetch: refetchPay, isFetching: fetchingPay } = useStudentPayments(user?.id, isDemo ? null : selectedChildId)
+  const { data: realSessions, isLoading: loadingSchedule, isError: schedError, error: schedErr, refetch: refetchSched, isFetching: fetchingSched } = useStudentSchedule(user?.id, weekStartKey, isDemo ? null : selectedChildId)
 
   const dash = isDemo ? {
     attendance: 94,
@@ -164,7 +165,7 @@ export default function ParentDashboard() {
               haptic?.medium?.()
               setDemoMode(true)
             }}
-            className="w-full max-w-xs py-3.5 px-4 rounded-2xl bg-brand text-on-primary font-bold text-sm shadow-glow-sm active:scale-95 transition-all flex items-center justify-center gap-2"
+            className="w-full max-w-xs py-3.5 px-4 rounded-2xl bg-brand text-on-primary font-bold text-sm shadow-glow-sm active:scale-95 transition-[transform,background-color,color,border-color,opacity] flex items-center justify-center gap-2"
           >
             <Sparkles size={16} />
             <span>{lang === 'ru' ? 'Включить ДЕМО-просмотр' : 'DEMO ko\'rinishni yoqish'}</span>
@@ -199,7 +200,7 @@ export default function ParentDashboard() {
                       haptic?.selection()
                       setSelectedChildId(c.id)
                     }}
-                    className={`px-3 py-1 rounded-full text-xs font-bold transition-all ${
+                    className={`px-3 py-1 rounded-full text-xs font-bold transition-colors ${
                       isSel ? 'bg-brand text-on-primary shadow-m3-elevation-1' : 'text-on-surface-variant'
                     }`}
                   >
@@ -220,6 +221,20 @@ export default function ParentDashboard() {
           </div>
         </div>
 
+        {!isDemo && (dashError || hwError || payError || schedError) && (
+          <QueryErrorState
+            compact
+            error={dashErr || hwErr || payErr || schedErr}
+            retrying={fetchingDash || fetchingHw || fetchingPay || fetchingSched}
+            onRetry={() => {
+              if (dashError) refetchDash()
+              if (hwError) refetchHw()
+              if (payError) refetchPay()
+              if (schedError) refetchSched()
+            }}
+          />
+        )}
+
         {/* Navigation Tabs (Summary | Schedule | Homework | Payments) */}
         <div className="flex gap-1 bg-surface-high/40 rounded-[20px] p-1.5 border border-[#8b5cf6]/25 dark:border-[#a855f7]/25">
           {[
@@ -236,7 +251,7 @@ export default function ParentDashboard() {
                   haptic?.selection()
                   setActiveSubTab(tab.key)
                 }}
-                className={`flex-1 py-2 text-center text-xs font-bold rounded-[16px] transition-all duration-200 ${
+                className={`flex-1 py-2 text-center text-xs font-bold rounded-[16px] transition-colors duration-200 ${
                   isAct ? 'bg-surface text-primary shadow-m3-elevation-1' : 'text-on-surface-variant hover:bg-surface/30'
                 }`}
               >
@@ -251,7 +266,7 @@ export default function ParentDashboard() {
           <div className="space-y-4 animate-fade-in">
             {/* Next Lesson Hero Card */}
             <div
-              className="stagger-item m3-card !p-5 bg-gradient-to-br from-[#8b5cf6]/20 via-surface-container to-surface-container border border-[#8b5cf6]/35 dark:border-[#a855f7]/35 cursor-pointer active:scale-[0.98] transition-all duration-200 shadow-sm"
+              className="stagger-item m3-card !p-5 bg-gradient-to-br from-[#8b5cf6]/20 via-surface-container to-surface-container border border-[#8b5cf6]/35 dark:border-[#a855f7]/35 cursor-pointer active:scale-[0.98] transition-[transform,background-color,color,border-color,opacity] duration-200 shadow-sm"
               onClick={() => {
                 haptic?.light()
                 setActiveSubTab('schedule')

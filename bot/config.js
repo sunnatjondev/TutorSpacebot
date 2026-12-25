@@ -26,15 +26,16 @@ export const config = {
     return this.SUPABASE_SERVICE_KEY || this.SUPABASE_ANON_KEY
   },
   SUPABASE_JWT_SECRET: process.env.SUPABASE_JWT_SECRET || '',
-  ADMIN_TELEGRAM_ID: Number(process.env.ADMIN_TELEGRAM_ID || process.env.VITE_ADMIN_TELEGRAM_ID || 0),
+  ADMIN_TELEGRAM_ID: Number(process.env.SUPERADMIN_TELEGRAM_ID || process.env.ADMIN_TELEGRAM_ID || process.env.VITE_ADMIN_TELEGRAM_ID || 0),
   INIT_DATA_MAX_AGE_SECONDS: Number(process.env.TELEGRAM_INIT_DATA_MAX_AGE_SECONDS || 86400),
   SUPABASE_APP_JWT_TTL_SECONDS: Number(process.env.SUPABASE_APP_JWT_TTL_SECONDS || 3600),
   PAYMENT_CARD_NUMBER: process.env.PAYMENT_CARD_NUMBER || '8600 0000 0000 0000 (Karta egasi)',
+  PAYMENT_CARD_HOLDER: process.env.PAYMENT_CARD_HOLDER || '',
   // Defaults that were hardcoded
   DEFAULT_SESSION_DURATION_MIN: Number(process.env.DEFAULT_SESSION_DURATION_MIN || 90),
-  SOLO_PLAN_PRICE_UZS: Number(process.env.SOLO_PLAN_PRICE_UZS || 150000),
-  CENTER_PLAN_PRICE_UZS: Number(process.env.CENTER_PLAN_PRICE_UZS || 400000),
+  TRIAL_DAYS: Number(process.env.TRIAL_DAYS || 14),
   BILLING_CYCLE_DAYS: Number(process.env.BILLING_CYCLE_DAYS || 30),
+  RUN_CRONS: process.env.RUN_CRONS !== 'false',
 }
 
 export const hasSupabase = Boolean(config.SUPABASE_URL && config.SUPABASE_KEY)

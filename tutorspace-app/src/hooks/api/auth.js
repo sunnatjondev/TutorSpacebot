@@ -5,8 +5,8 @@ export async function upsertTelegramUser() {
   return user
 }
 
-export async function saveUserRole(telegramUserOrId, role) {
-  const { user } = await saveTrustedRole(role)
+export async function saveUserRole(telegramUserOrId, role, centerName) {
+  const { user } = await saveTrustedRole(role, centerName)
   return user
 }
 

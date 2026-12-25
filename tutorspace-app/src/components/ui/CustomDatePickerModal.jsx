@@ -102,7 +102,7 @@ export function CustomDatePickerModal({ isOpen, onClose, selectedDate, onSelectD
                   onSelectDate(dateObj)
                   onClose()
                 }}
-                className={`h-10 w-full rounded-xl text-sm font-semibold flex flex-col items-center justify-center relative transition-all duration-150 ${
+                className={`h-10 w-full rounded-xl text-sm font-semibold flex flex-col items-center justify-center relative transition-colors duration-150 ${
                   isSelected
                     ? 'bg-brand text-on-primary shadow-glow-sm font-bold'
                     : isToday

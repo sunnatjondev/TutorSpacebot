@@ -1,7 +1,13 @@
-import { supabase, requireServiceSupabase, getUserRowByTelegramId, upsertTrustedTelegramUser, requireUserRow, requireGroupOwner, requireSessionOwner } from '../db.js'
-import { signSupabaseAppJwt, verifyTelegramInitData } from '../auth.js'
-import { getUrlOrigin, escapeHtml, escapeMarkdown, escapeMarkdownV2, buildTelegramUserPayload, getCurrentPeriod, generateInviteToken, buildStudentName } from '../helpers.js'
-import { validate } from '../validation.js'
+import { supabase, requireServiceSupabase, getUserRowByTelegramId, upsertTrustedTelegramUser } from '../db.js'
+import { signSupabaseAppJwt } from '../auth.js'
+import { getCurrentPeriod, buildTelegramUserPayload } from '../helpers.js'
+import {
+  ensureCenterForOwner,
+  getCenterSubscriptionState,
+  sanitizeSubscriptionState,
+  assertCanAddStudent,
+} from './subscriptionService.js'
+
 export async function processReferral(telegramUser, userRow) {
   if (!telegramUser || !userRow) return
   try {
@@ -10,7 +16,7 @@ export async function processReferral(telegramUser, userRow) {
 
     if (startParam.startsWith('ref_')) {
       const referrerIdStr = startParam.replace(/^ref_/, '')
-      
+
       let referrerQuery = supabase.from('users').select('id')
       if (/^\d+$/.test(referrerIdStr)) {
         referrerQuery = referrerQuery.eq('telegram_id', Number(referrerIdStr))
@@ -25,7 +31,7 @@ export async function processReferral(telegramUser, userRow) {
           referrer_id: referrer.id,
           referred_id: userRow.id,
           bonus_days: 7,
-          status: 'completed'
+          status: 'completed',
         }, { onConflict: 'referred_id' })
       }
     }
@@ -36,59 +42,51 @@ export async function processReferral(telegramUser, userRow) {
 
 export async function handleAuthSession(telegramUser) {
   const userRow = await upsertTrustedTelegramUser(telegramUser)
-  if (userRow.role === 'teacher') await processReferral(telegramUser, userRow)
+  if (userRow.role === 'teacher' || userRow.role === 'admin') {
+    await processReferral(telegramUser, userRow)
+  }
   const session = signSupabaseAppJwt(userRow)
   return { ok: true, user: userRow, session }
 }
 
-export async function ensureTrialSubscription(teacherId) {
-  requireServiceSupabase()
-  
-  // Check if they already have a subscription
-  const { data: existingSub, error: existingSubError } = await supabase
-    .from('subscriptions')
-    .select('id')
-    .eq('teacher_id', teacherId)
-    .maybeSingle()
-
-  if (existingSubError) {
-    throw new Error('SaaS migration is not applied. Run REAL_DATA_MIGRATION.sql in Supabase.')
-  }
-
-  if (existingSub) return // Already has a subscription
-
-  // Get the trial plan
-  const { data: trialPlan, error: trialPlanError } = await supabase
-    .from('subscription_plans')
-    .select('id, trial_days')
-    .eq('slug', 'trial')
-    .maybeSingle()
-
-  if (trialPlanError) {
-    throw new Error('SaaS migration is not applied. Run REAL_DATA_MIGRATION.sql in Supabase.')
-  }
-
-  if (!trialPlan) return // Trial plan not found
-
-  const expiresAt = new Date()
-  expiresAt.setDate(expiresAt.getDate() + (trialPlan.trial_days || 14))
-
-  // Create trial subscription
-  await supabase.from('subscriptions').insert({
-    teacher_id: teacherId,
-    plan_id: trialPlan.id,
-    status: 'trial',
-    expires_at: expiresAt.toISOString()
-  })
-}
-
 export async function handleAuthRole(telegramUser, body) {
-  const requestedRole = ['teacher', 'student', 'parent'].includes(body.role) ? body.role : 'student'
+  requireServiceSupabase()
+  const existingUser = await getUserRowByTelegramId(telegramUser.id)
+  const requestedRole = ['admin', 'teacher', 'student', 'parent'].includes(body.role) ? body.role : 'student'
 
-  const userRow = await upsertTrustedTelegramUser(telegramUser, { role: requestedRole })
+  // If user is already an invited teacher inside someone else's center, prevent claiming admin over that center.
+  if (existingUser?.center_id && requestedRole === 'admin' && existingUser.role !== 'admin') {
+    const { data: center } = await supabase
+      .from('centers')
+      .select('owner_id')
+      .eq('id', existingUser.center_id)
+      .maybeSingle()
+    if (center && center.owner_id !== existingUser.id) {
+      const err = new Error('Forbidden: You already belong to another learning center as a teacher')
+      err.status = 403
+      throw err
+    }
+  }
 
-  if (requestedRole === 'teacher') {
-    await ensureTrialSubscription(userRow.id)
+  let userRow = await upsertTrustedTelegramUser(telegramUser, { role: requestedRole })
+
+  if (requestedRole === 'admin' || requestedRole === 'teacher') {
+    if (!userRow.center_id) {
+      const { center } = await ensureCenterForOwner(userRow, body.centerName)
+      userRow = { ...userRow, center_id: center.id }
+    } else if (body.centerName && body.centerName.trim()) {
+      const { data: center } = await supabase
+        .from('centers')
+        .select('id, owner_id')
+        .eq('id', userRow.center_id)
+        .maybeSingle()
+      if (center && center.owner_id === userRow.id) {
+        await supabase
+          .from('centers')
+          .update({ name: body.centerName.trim().slice(0, 80), updated_at: new Date().toISOString() })
+          .eq('id', center.id)
+      }
+    }
     await processReferral(telegramUser, userRow)
   }
 
@@ -103,15 +101,24 @@ export async function handleInviteJoin(telegramUser, body) {
 
   const { data: group, error: groupError } = await supabase
     .from('groups')
-    .select('id, name, teacher_id')
+    .select('id, name, teacher_id, center_id')
     .eq('invite_token', inviteToken)
     .maybeSingle()
 
   if (groupError) throw groupError
   if (!group) return { ok: false, success: false, message: 'Invite not found' }
 
-  // Preserve existing role if user already has one (don't overwrite teacher/parent to student)
+  // Preserve existing role if user already has one (don't overwrite admin/teacher/parent to student)
   const existingUser = await getUserRowByTelegramId(telegramUser.id)
+
+  if (group.center_id) {
+    try {
+      await assertCanAddStudent(group.center_id, existingUser?.id || null)
+    } catch (limitErr) {
+      return { ok: false, success: false, code: limitErr.message, message: limitErr.message }
+    }
+  }
+
   const roleOverride = existingUser?.role ? {} : { role: 'student' }
   const userRow = await upsertTrustedTelegramUser(telegramUser, roleOverride)
 
@@ -160,7 +167,58 @@ export async function handleInviteJoin(telegramUser, body) {
   }
 
   const session = signSupabaseAppJwt(userRow)
-  return { ok: true, success: true, groupName: group.name, role: 'student', user: userRow, session }
+  return { ok: true, success: true, groupName: group.name, role: userRow.role || 'student', user: userRow, session }
+}
+
+export async function handleStudentClaimJoin(telegramUser, body) {
+  requireServiceSupabase()
+  const claimToken = body.claimToken
+  if (!claimToken || typeof claimToken !== 'string') {
+    throw new Error('Claim token is required')
+  }
+
+  const existingTelegramUser = await getUserRowByTelegramId(telegramUser.id)
+  if (existingTelegramUser?.id) {
+    const err = new Error('This Telegram account is already registered')
+    err.status = 409
+    throw err
+  }
+
+  const now = new Date().toISOString()
+  const { data: claim, error: claimError } = await supabase
+    .from('student_claim_tokens')
+    .update({ claimed_at: now, claimed_by_telegram_id: telegramUser.id })
+    .eq('token', claimToken)
+    .is('claimed_at', null)
+    .gt('expires_at', now)
+    .select('student_id, center_id, student:users!student_id(id, telegram_id, role)')
+    .maybeSingle()
+
+  if (claimError) throw claimError
+  if (!claim?.student) {
+    throw new Error('Student claim link is invalid or expired')
+  }
+  if (claim.student.telegram_id != null) {
+    throw new Error('This student profile is already linked to Telegram')
+  }
+
+  const payload = buildTelegramUserPayload(telegramUser)
+  const { data: userRow, error: updateError } = await supabase
+    .from('users')
+    .update({
+      ...payload,
+      role: 'student',
+      updated_at: now,
+    })
+    .eq('id', claim.student_id)
+    .is('telegram_id', null)
+    .select('id, telegram_id, role, center_id, first_name, last_name, username, photo_url, language')
+    .single()
+
+  if (updateError) throw updateError
+
+  const session = signSupabaseAppJwt(userRow)
+  return { ok: true, success: true, user: userRow, session }
 }
 
 export async function handleTeacherInviteJoin(telegramUser, body) {
@@ -171,42 +229,43 @@ export async function handleTeacherInviteJoin(telegramUser, body) {
   const now = new Date().toISOString()
   const { data: invite, error: inviteError } = await supabase
     .from('teacher_invites')
-    .select('*')
+    .update({ claimed_at: now })
     .eq('token', token)
     .is('claimed_at', null)
     .gt('expires_at', now)
+    .select('*')
     .maybeSingle()
 
   if (inviteError) throw inviteError
   if (!invite) throw new Error('Teacher invitation is invalid or expired')
 
+  if (!invite.center_id) {
+    throw new Error('Teacher invitation is missing center assignment')
+  }
+
+  const existingUser = await getUserRowByTelegramId(telegramUser.id)
+  const roleOverride = existingUser?.role === 'admin' && existingUser?.center_id === invite.center_id
+    ? {}
+    : { role: 'teacher' }
+
   const userRow = await upsertTrustedTelegramUser(telegramUser, {
-    role: 'teacher',
+    ...roleOverride,
+    center_id: invite.center_id,
     salary_type: invite.salary_type || 'fixed',
     salary_rate: invite.salary_rate || 0,
   })
 
   await supabase
     .from('teacher_invites')
-    .update({ claimed_at: now, claimed_by: userRow.id })
+    .update({ claimed_by: userRow.id })
     .eq('id', invite.id)
 
   const session = signSupabaseAppJwt(userRow)
   return { ok: true, user: userRow, session }
 }
 
-// ─── Teacher API ───────────────────────────────────────────
-
-export async function checkTeacherSubscription(userId) {
-  // In Educational Center mode, all teachers operate under the center agreement without paywalls.
-  return {
-    active: true,
-    status: 'active',
-    plan: { slug: 'center', name_uz: 'Markaz', name_ru: 'Центр' },
-    limits: {
-      maxGroups: null,
-      maxStudents: null,
-    },
-  }
+export async function checkTeacherSubscription(centerId) {
+  const state = await getCenterSubscriptionState(centerId, { includeUsage: true })
+  return sanitizeSubscriptionState(state)
 }
 

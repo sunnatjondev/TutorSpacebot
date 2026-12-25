@@ -1,9 +1,11 @@
 import { useState } from 'react'
-import { CheckCircle, XCircle, Download, Bell, Copy, Users } from 'lucide-react'
+import { useLocation } from 'react-router-dom'
+import { CheckCircle, XCircle, Download, Bell, Users } from 'lucide-react'
 import { BottomNav } from '../../components/layout/BottomNav'
 import { Avatar } from '../../components/ui/Avatar'
 import { Modal } from '../../components/ui/Modal'
 import { useTelegram } from '../../hooks/useTelegram'
+import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
 import { useTeacherPayments, useMarkPaymentPaid, useExportData } from '../../hooks/api/useTeacher'
@@ -84,7 +86,7 @@ function MarkPaymentModal({ student, onClose, onPaid, t, haptic }) {
                 setMethod(item.key)
                 haptic?.selection()
               }}
-              className={`flex-1 h-11 rounded-full border font-semibold text-sm transition-all duration-200 ${
+              className={`flex-1 h-11 rounded-full border font-semibold text-sm transition-colors duration-200 ${
                 method === item.key ? 'bg-brand border-brand text-white' : 'bg-transparent border-outline-variant text-on-surface'
               }`}
             >
@@ -104,6 +106,8 @@ function MarkPaymentModal({ student, onClose, onPaid, t, haptic }) {
 export default function TeacherFinance() {
   const { user, haptic, openTelegramLink } = useTelegram()
   const { t, lang } = useI18n()
+  const location = useLocation()
+  const isAdmin = location.pathname.startsWith('/admin')
   const [activeFilter, setActiveFilter] = useState('all')
   const [monthFilter, setMonthFilter] = useState('current')
   const [markStudent, setMarkStudent] = useState(null)
@@ -113,7 +117,7 @@ export default function TeacherFinance() {
   const [sendingReminder, setSendingReminder] = useState(false)
 
   const telegramId = user?.id
-  const { data: payments, refetch } = useTeacherPayments(telegramId, activeFilter)
+  const { data: payments, isError, error, refetch, isFetching } = useTeacherPayments(telegramId, activeFilter)
   const exportData = useExportData()
 
   const handleExport = async () => {
@@ -121,8 +125,9 @@ export default function TeacherFinance() {
     try {
       const res = await exportData.mutateAsync({ type: 'payments' })
       if (res?.data) {
-        // Decode Base64 back to string
-        const csvText = decodeURIComponent(escape(atob(res.data)))
+        const binary = atob(res.data)
+        const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0))
+        const csvText = new TextDecoder('utf-8').decode(bytes)
         const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csvText], { type: 'text/csv;charset=utf-8;' })
         const url = URL.createObjectURL(blob)
         const link = document.createElement('a')
@@ -131,18 +136,11 @@ export default function TeacherFinance() {
         document.body.appendChild(link)
         link.click()
         document.body.removeChild(link)
+        URL.revokeObjectURL(url)
         haptic?.success?.()
       }
-    } catch (err) {
-      if (err.message && err.message.includes('Center')) {
-        window.Telegram?.WebApp?.showPopup?.({
-          title: lang === 'ru' ? 'Требуется тариф Center' : 'Center ta\'rifi kerak',
-          message: lang === 'ru' ? 'Экспорт данных доступен только на платном тарифе.' : 'Ma\'lumotlarni eksport qilish faqat pullik ta\'rifda mavjud.',
-          buttons: [{ type: 'ok' }]
-        })
-      } else {
-        alert(lang === 'ru' ? 'Ошибка экспорта' : 'Eksport xatosi')
-      }
+    } catch {
+      alert(lang === 'ru' ? 'Ошибка экспорта' : 'Eksport xatosi')
     }
   }
 
@@ -259,7 +257,7 @@ export default function TeacherFinance() {
           <button 
             onClick={handleExport}
             disabled={exportData.isPending}
-            className="shrink-0 whitespace-nowrap bg-surface-high/70 border border-[#8b5cf6]/30 text-on-surface hover:border-[#8b5cf6]/50 px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition-all"
+            className="shrink-0 whitespace-nowrap bg-surface-high/70 border border-[#8b5cf6]/30 text-on-surface hover:border-[#8b5cf6]/50 px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
           >
             <Download size={14} className="text-primary" /> 
             <span>{exportData.isPending ? (lang === 'ru' ? 'Экспорт...' : 'Eksport...') : 'Excel'}</span>
@@ -276,7 +274,7 @@ export default function TeacherFinance() {
             <button
               key={item.key}
               onClick={() => { setMonthFilter(item.key); haptic?.selection() }}
-              className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all duration-200 ${
+              className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors duration-200 ${
                 monthFilter === item.key
                   ? 'bg-primary text-on-primary shadow-xs'
                   : 'bg-surface-high text-on-surface-variant'
@@ -305,7 +303,7 @@ export default function TeacherFinance() {
             <button
               onClick={handleMassRemind}
               disabled={reminding}
-              className="w-full h-11 mb-4 rounded-2xl bg-brand text-on-primary font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition-all shadow-xs disabled:opacity-50"
+              className="w-full h-11 mb-4 rounded-2xl bg-brand text-on-primary font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition-[transform,background-color,color,border-color,opacity] shadow-xs disabled:opacity-50"
             >
               <Bell size={16} />
               <span>
@@ -322,6 +320,10 @@ export default function TeacherFinance() {
           )
         )}
 
+        {isError && !payments && (
+          <QueryErrorState compact className="mb-4" error={error} onRetry={refetch} retrying={isFetching} />
+        )}
+
         {/* Payment status filter */}
         <div className="chip-row mb-4">
           {filters.map((filter) => (
@@ -331,7 +333,7 @@ export default function TeacherFinance() {
                 setActiveFilter(filter.key)
                 haptic?.selection()
               }}
-              className={`chip whitespace-nowrap transition-all duration-200 ${
+              className={`chip whitespace-nowrap transition-colors duration-200 ${
                 activeFilter === filter.key
                   ? 'bg-primary text-on-primary font-bold shadow-xs'
                   : 'bg-surface-high text-on-surface-variant'
@@ -419,34 +421,6 @@ export default function TeacherFinance() {
               )}
             </div>
           )}
-        </div>
-
-        {/* Referral card at bottom */}
-        <div className="p-4 mt-6 bg-surface-container border border-[#8b5cf6]/25 rounded-lg shadow-sm">
-          <div className="flex items-center justify-between mb-2">
-            <h3 className="font-bold text-sm text-on-surface">{lang === 'ru' ? 'Реферальная программа' : 'Referal dasturi'}</h3>
-            <span className="bg-brand/20 text-primary border border-brand/30 text-[10px] px-2.5 py-0.5 rounded-md font-bold">+7 {lang === 'ru' ? 'дней' : 'kun'}</span>
-          </div>
-          <p className="text-xs text-on-surface-variant mb-3 leading-relaxed">
-            {lang === 'ru' 
-              ? 'Приглашайте коллег и получайте +7 дней к подписке за каждого нового учителя!' 
-              : "Hamkasblaringizni taklif qiling va har bir yangi o'qituvchi uchun obunangizga +7 kun qo'shib oling!"}
-          </p>
-          <button
-            onClick={() => {
-              haptic?.selection()
-              navigator.clipboard.writeText(`https://t.me/tut0rspacebot/app?startapp=ref_${telegramId}`)
-              window.Telegram?.WebApp?.showAlert?.(
-                lang === 'ru' 
-                  ? 'Реферальная ссылка скопирована!' 
-                  : 'Referal havola nusxalandi!'
-              )
-            }}
-            className="w-full h-10 rounded-md bg-[#8b5cf6]/15 hover:bg-[#8b5cf6]/25 text-[#d0bcff] font-bold text-xs flex items-center justify-center gap-2 active:scale-95 transition-all border border-[#8b5cf6]/30"
-          >
-            <Copy size={14} className="text-[#c084fc]" />
-            <span>{lang === 'ru' ? 'Копировать ссылку' : 'Hovolani nusxalash'}</span>
-          </button>
         </div>
       </div>
 
@@ -558,7 +532,7 @@ export default function TeacherFinance() {
         )}
       </Modal>
 
-      <BottomNav role="teacher" />
+      <BottomNav role={isAdmin ? 'admin' : 'teacher'} />
     </div>
   )
 }

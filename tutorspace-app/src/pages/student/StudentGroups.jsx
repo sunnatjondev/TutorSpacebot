@@ -1,6 +1,7 @@
 import { Users, CalendarDays, Send, BookOpen, Clock } from 'lucide-react'
 import { BottomNav } from '../../components/layout/BottomNav'
 import { Avatar } from '../../components/ui/Avatar'
+import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { useStudentGroups } from '../../hooks/api/useStudent'
@@ -8,7 +9,7 @@ import { useStudentGroups } from '../../hooks/api/useStudent'
 export default function StudentGroups() {
   const { user } = useTelegram()
   const { t, lang } = useI18n()
-  const { data: groupsRaw, isLoading } = useStudentGroups(user?.id)
+  const { data: groupsRaw, isLoading, isError, error, refetch, isFetching } = useStudentGroups(user?.id)
 
   const groups = groupsRaw?.length
     ? groupsRaw.map((row) => {
@@ -43,6 +44,10 @@ export default function StudentGroups() {
             {lang === 'ru' ? 'Список всех ваших учебных групп' : 'Siz a\'zo bo\'lgan barcha guruhlar'}
           </p>
         </div>
+
+        {isError && !groupsRaw && (
+          <QueryErrorState error={error} onRetry={refetch} retrying={isFetching} />
+        )}
 
         {isLoading && (
           <div className="text-center text-on-surface-variant py-10 text-xs">

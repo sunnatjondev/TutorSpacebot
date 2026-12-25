@@ -5,6 +5,7 @@ import { Bell, Globe, Trash2, Moon, Sun, Users } from 'lucide-react'
 import { useTheme } from '../../hooks/useTheme.jsx'
 import { BottomNav } from '../../components/layout/BottomNav'
 import { Avatar } from '../../components/ui/Avatar'
+import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { upsertTelegramUser, updateNotificationPreferences } from '../../hooks/api/auth'
@@ -29,7 +30,7 @@ export default function StudentSettings() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
 
-  const { data: dbUser } = useQuery({
+  const { data: dbUser, isError: settingsError, error: settingsErr, refetch: refetchSettings, isFetching: fetchingSettings } = useQuery({
     queryKey: ['user-settings', user?.id],
     queryFn: () => upsertTelegramUser(),
     enabled: !!user?.id,
@@ -122,6 +123,10 @@ export default function StudentSettings() {
           </div>
         </div>
 
+        {settingsError && (
+          <QueryErrorState compact error={settingsErr} onRetry={refetchSettings} retrying={fetchingSettings} />
+        )}
+
         {/* Notifications */}
         <div className="m3-card space-y-4">
           <p className="font-bold text-on-surface flex items-center gap-2">
@@ -145,7 +150,7 @@ export default function StudentSettings() {
           </p>
           <div className="flex gap-2">
             <button onClick={() => { if (theme !== 'light') { toggleTheme(); haptic?.selection() } }}
-              className={`chip flex-1 flex justify-center items-center gap-2 transition-all duration-200 ${
+              className={`chip flex-1 flex justify-center items-center gap-2 transition-colors duration-200 ${
                 theme === 'light'
                   ? 'bg-brand text-on-primary font-bold shadow-glow-sm scale-105'
                   : 'bg-surface-high text-on-surface-variant'
@@ -153,7 +158,7 @@ export default function StudentSettings() {
               <Sun size={14} /> {lang === 'ru' ? 'Светлая' : 'Yorug\''}
             </button>
             <button onClick={() => { if (theme !== 'dark') { toggleTheme(); haptic?.selection() } }}
-              className={`chip flex-1 flex justify-center items-center gap-2 transition-all duration-200 ${
+              className={`chip flex-1 flex justify-center items-center gap-2 transition-colors duration-200 ${
                 theme === 'dark'
                   ? 'bg-brand text-on-primary font-bold shadow-glow-sm scale-105'
                   : 'bg-surface-high text-on-surface-variant'
@@ -177,7 +182,7 @@ export default function StudentSettings() {
             </p>
             <button
               onClick={handleCopyParentInvite}
-              className="w-full h-11 rounded-2xl bg-primary/10 hover:bg-primary/15 active:scale-95 text-primary text-xs font-bold flex items-center justify-center gap-2 transition-all border border-[#8b5cf6]/25 dark:border-[#a855f7]/25"
+              className="w-full h-11 rounded-2xl bg-primary/10 hover:bg-primary/15 active:scale-95 text-primary text-xs font-bold flex items-center justify-center gap-2 transition-[transform,background-color,color,border-color,opacity] border border-[#8b5cf6]/25 dark:border-[#a855f7]/25"
             >
               <span>{lang === 'ru' ? 'Скопировать ссылку для родителей' : 'Ota-ona uchun havolani nusxalash'}</span>
             </button>
@@ -193,7 +198,7 @@ export default function StudentSettings() {
           <div className="flex gap-2">
             {languages.map(l => (
               <button key={l} onClick={() => { setLanguage(l); haptic?.selection() }}
-                className={`chip whitespace-nowrap transition-all duration-200 ${
+                className={`chip whitespace-nowrap transition-colors duration-200 ${
                   lang === l
                     ? 'bg-brand text-on-primary font-bold shadow-glow-sm scale-105'
                     : 'bg-surface-high text-on-surface-variant'

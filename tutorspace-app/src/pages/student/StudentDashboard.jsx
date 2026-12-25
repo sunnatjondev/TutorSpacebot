@@ -3,6 +3,7 @@ import { BookOpen, Wallet, CheckCircle2, Circle, AlertTriangle, CalendarDays, Cl
 import { BottomNav } from '../../components/layout/BottomNav'
 import { Avatar } from '../../components/ui/Avatar'
 import { Modal } from '../../components/ui/Modal'
+import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
@@ -16,8 +17,8 @@ export default function StudentDashboard() {
   const firstName = user?.first_name || (lang === 'ru' ? 'Ученик' : 'Talaba')
 
   const navigate = useNavigate()
-  const { data: dash, isLoading: loadingDash } = useStudentDashboard(telegramId)
-  const { data: homeworkRows, refetch: refetchHomework } = useStudentHomework(telegramId)
+  const { data: dash, isLoading: loadingDash, isError: dashError, error: dashErr, refetch: refetchDash, isFetching: fetchingDash } = useStudentDashboard(telegramId)
+  const { data: homeworkRows, isError: hwError, error: hwErr, refetch: refetchHomework, isFetching: fetchingHw } = useStudentHomework(telegramId)
   const [localDone, setLocalDone] = useState({})
   const [showAllTasks, setShowAllTasks] = useState(false)
   const [selectedTask, setSelectedTask] = useState(null)
@@ -73,9 +74,21 @@ export default function StudentDashboard() {
           </h1>
         </div>
 
+        {(dashError || hwError) && (
+          <QueryErrorState
+            compact
+            error={dashErr || hwErr}
+            retrying={fetchingDash || fetchingHw}
+            onRetry={() => {
+              if (dashError) refetchDash()
+              if (hwError) refetchHomework()
+            }}
+          />
+        )}
+
         {/* Hero Card: Next Lesson */}
         <div
-          className="stagger-item m3-card !p-5 bg-gradient-to-br from-[#8b5cf6]/20 via-surface-container to-surface-container border border-[#8b5cf6]/35 dark:border-[#a855f7]/35 cursor-pointer active:scale-[0.98] transition-all duration-200 shadow-sm"
+          className="stagger-item m3-card !p-5 bg-gradient-to-br from-[#8b5cf6]/20 via-surface-container to-surface-container border border-[#8b5cf6]/35 dark:border-[#a855f7]/35 cursor-pointer active:scale-[0.98] transition-[transform,background-color,color,border-color,opacity] duration-200 shadow-sm"
           onClick={() => {
             haptic?.light()
             navigate('/student/schedule')

@@ -1,5 +1,6 @@
 import { CheckCircle2, MessageCircle, Wallet, BookOpen, ShieldCheck, XCircle } from 'lucide-react'
 import { BottomNav } from '../../components/layout/BottomNav'
+import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
@@ -8,7 +9,7 @@ import { useStudentPayments } from '../../hooks/api/useStudent'
 export default function StudentFinance() {
   const { user, haptic } = useTelegram()
   const { t, lang } = useI18n()
-  const { data: payments, isLoading } = useStudentPayments(user?.id)
+  const { data: payments, isLoading, isError, error, refetch, isFetching } = useStudentPayments(user?.id)
   const displayPayments = payments || []
 
   const totalUnpaid = displayPayments
@@ -63,7 +64,7 @@ export default function StudentFinance() {
                   }
                 }
               }}
-              className="w-full h-11 rounded-2xl bg-red-500/20 hover:bg-red-500/30 text-red-300 font-bold text-xs flex items-center justify-center gap-2 active:scale-95 transition-all"
+              className="w-full h-11 rounded-2xl bg-red-500/20 hover:bg-red-500/30 text-red-300 font-bold text-xs flex items-center justify-center gap-2 active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
             >
               <MessageCircle size={15} />
               <span>{t('studentFinance.contactTeacher')}</span>
@@ -89,13 +90,17 @@ export default function StudentFinance() {
         <div className="space-y-4">
           <h2 className="m3-title-lg text-on-surface">{t('studentFinance.paymentHistory')}</h2>
 
+          {isError && !payments && (
+            <QueryErrorState error={error} onRetry={refetch} retrying={isFetching} />
+          )}
+
           {isLoading && (
             <div className="text-center py-10 text-xs text-on-surface-variant">
               {t('common.loading')}
             </div>
           )}
 
-          {!isLoading && !Object.keys(grouped).length && (
+          {!isLoading && !isError && !Object.keys(grouped).length && (
             <div className="m3-card text-center py-12 text-on-surface-variant space-y-2">
               <Wallet size={32} className="mx-auto text-on-surface-variant/40 mb-2" />
               <p className="text-sm font-medium">

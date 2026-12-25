@@ -5,6 +5,7 @@ import { useTelegram, useTelegramBackButton } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { useTeacherGroups } from '../../hooks/api/useTeacher'
 import { useCreateStudent } from '../../hooks/api/useGroups'
+import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { formatNumberWithSpaces, parseFormattedNumber } from '../../utils/currency'
 
 export default function AddStudent() {
@@ -12,7 +13,7 @@ export default function AddStudent() {
   const location = useLocation()
   const { user, haptic } = useTelegram()
   const { t, lang } = useI18n()
-  const { data: groups } = useTeacherGroups(user?.id)
+  const { data: groups, isError: groupsError, error: groupsErr, refetch: refetchGroups, isFetching: fetchingGroups } = useTeacherGroups(user?.id)
   const createStudentMutation = useCreateStudent()
 
   const initialGroupId = location.state?.groupId || null
@@ -24,6 +25,7 @@ export default function AddStudent() {
   const [billingDay, setBillingDay] = useState(1)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
+  const [claimLink, setClaimLink] = useState(null)
   const [form, setForm] = useState({ name: '', contact: '', subject: '', rate: '', notes: '' })
 
   useEffect(() => {
@@ -33,7 +35,7 @@ export default function AddStudent() {
         setForm((f) => ({
           ...f,
           subject: f.subject || g.subject || '',
-          rate: f.rate || g.monthly_fee || g.monthly_amount || g.amount || '',
+          rate: f.rate || (g.price_per_month ? String(g.price_per_month) : ''),
         }))
       }
     }
@@ -53,7 +55,7 @@ export default function AddStudent() {
           setForm((f) => ({
             ...f,
             subject: f.subject || groupObj.subject || '',
-            rate: f.rate || groupObj.monthly_fee || groupObj.monthly_amount || groupObj.amount || '',
+            rate: f.rate || (groupObj.price_per_month ? String(groupObj.price_per_month) : ''),
           }))
         }
       }
@@ -82,8 +84,14 @@ export default function AddStudent() {
       })
 
       haptic?.success?.()
+      if (data?.claimLink) {
+        setClaimLink(data.claimLink)
+      }
 
       const targetGroupId = initialGroupId || data?.primaryGroupId
+      if (data?.claimLink) {
+        return
+      }
       if (targetGroupId) {
         navigate(`/teacher/groups/${targetGroupId}`, { replace: true })
         return
@@ -93,9 +101,13 @@ export default function AddStudent() {
     } catch (err) {
       let displayError = err.message || "Talabani saqlab bo'lmadi."
       if (err.message === 'plan_limit_reached') {
-        displayError = "Ta'rif rejangizdagi talabalar limitiga yetdingiz! Iltimos, obunangizni yangilang."
+        displayError = lang === 'ru'
+          ? 'Достигнут лимит учеников в вашем тарифе! Обновите подписку.'
+          : "Tarif rejangizdagi o'quvchilar limitiga yetdingiz! Obunangizni yangilang."
       } else if (err.message === 'subscription_expired') {
-        displayError = "Obuna muddati tugagan! Yangi talaba qo'shish uchun obunangizni uzaytiring."
+        displayError = lang === 'ru'
+          ? 'Срок подписки истёк! Продлите подписку, чтобы добавлять учеников.'
+          : "Obuna muddati tugagan! Yangi talaba qo'shish uchun obunangizni uzaytiring."
       }
       setError(displayError)
       haptic?.error?.()
@@ -164,8 +176,35 @@ export default function AddStudent() {
           </div>
         )}
 
+        {claimLink && (
+          <div className="rounded-xl border border-primary/40 bg-primary/10 px-4 py-3 space-y-2">
+            <p className="text-sm font-semibold text-on-surface">
+              {lang === 'ru' ? 'Ссылка для привязки Telegram (одноразовая)' : 'Telegram bog\'lash havolasi (bir martalik)'}
+            </p>
+            <p className="text-xs text-on-surface-variant">
+              {lang === 'ru'
+                ? 'Отправьте ученику. По username/ID профиль не привязывается автоматически.'
+                : 'Talabaga yuboring. Username/ID orqali avtomatik bog\'lanmaydi.'}
+            </p>
+            <code className="block text-xs break-all text-primary">{claimLink}</code>
+            <button
+              type="button"
+              className="m3-btn-primary w-full mt-2"
+              onClick={() => {
+                navigator.clipboard?.writeText(claimLink)
+                haptic?.success?.()
+              }}
+            >
+              {lang === 'ru' ? 'Скопировать' : 'Nusxa olish'}
+            </button>
+          </div>
+        )}
+
         <div>
           <p className="font-semibold text-on-surface mb-3">{t('addStudent.assignGroup')}</p>
+          {groupsError && !groups ? (
+            <QueryErrorState compact error={groupsErr} onRetry={refetchGroups} retrying={fetchingGroups} className="mb-3" />
+          ) : null}
           <div className="chip-row flex-wrap gap-2">
             {availableGroups.map((group) => {
               const isSelected = selectedGroupIds.includes(group.id)
@@ -173,7 +212,7 @@ export default function AddStudent() {
                 <button
                   key={group.id}
                   onClick={() => toggleGroup(group.id)}
-                  className={`chip whitespace-nowrap transition-all duration-200 ${
+                  className={`chip whitespace-nowrap transition-colors duration-200 ${
                     isSelected
                       ? 'bg-brand text-on-primary font-bold shadow-glow-sm scale-105'
                       : 'bg-surface-high text-on-surface-variant'
@@ -220,7 +259,7 @@ export default function AddStudent() {
                   setBillingDay(day)
                   haptic?.selection()
                 }}
-                className={`h-9 w-full rounded-xl text-sm font-semibold transition-all duration-150 ${
+                className={`h-9 w-full rounded-xl text-sm font-semibold transition-colors duration-150 ${
                   billingDay === day
                     ? 'bg-brand text-white'
                     : 'text-on-surface-variant hover:bg-surface-high active:scale-90'
@@ -246,7 +285,7 @@ export default function AddStudent() {
 
       <div className="px-4 pb-6 pt-3 bg-surface-lowest">
         <button
-          className="m3-btn-filled w-full py-4 rounded-2xl flex items-center justify-center gap-2 font-bold text-sm shadow-lg shadow-purple-500/20 active:scale-98 transition-all"
+          className="m3-btn-filled w-full py-4 rounded-2xl flex items-center justify-center gap-2 font-bold text-sm shadow-lg shadow-purple-500/20 active:scale-98 transition-[transform,background-color,color,border-color,opacity]"
           onClick={handleSubmit}
           disabled={!canSubmit || saving}
         >

@@ -22,7 +22,7 @@ export default defineConfig({
     host: true,
     port: 5173,
     // Allow all hosts including localtunnel / ngrok
-    allowedHosts: 'all',
+    allowedHosts: true,
     headers: {
       // Required for Telegram WebApp to load inside Telegram
       'Access-Control-Allow-Origin': '*',

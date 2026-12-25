@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { BottomNav } from '../../components/layout/BottomNav'
 import { Avatar } from '../../components/ui/Avatar'
+import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
@@ -30,7 +31,16 @@ export default function AdminDashboard() {
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1)
   const [selectedYear, setSelectedYear] = useState(now.getFullYear())
 
-  const { data, isLoading } = useAdminDashboard(user?.id, selectedMonth, selectedYear)
+  const { data, isLoading, isError, error, refetch, isFetching } = useAdminDashboard(user?.id, selectedMonth, selectedYear)
+
+  if (isError && !data) {
+    return (
+      <div className="min-h-screen bg-surface-lowest pb-28 text-on-surface px-5 pt-10">
+        <QueryErrorState error={error} onRetry={refetch} retrying={isFetching} />
+        <BottomNav role="admin" />
+      </div>
+    )
+  }
 
   if (isLoading) {
     return (
@@ -46,6 +56,8 @@ export default function AdminDashboard() {
   }
 
   const {
+    center = null,
+    subscription = null,
     totalGroups = 0,
     totalTeachers = 0,
     totalRooms = 0,
@@ -54,7 +66,6 @@ export default function AdminDashboard() {
     unpaidDebt = 0,
     totalExpected = 0,
     todaySessions = [],
-    rooms = [],
   } = data || {}
 
   const collectionRate = totalExpected > 0 ? Math.round((earnedRevenue / totalExpected) * 100) : 0
@@ -73,13 +84,13 @@ export default function AdminDashboard() {
                 {lang === 'ru' ? 'Панель управления' : 'Boshqaruv paneli'}
               </p>
               <h1 className="text-lg font-bold text-on-surface">
-                {lang === 'ru' ? 'Учебный Центр' : 'O\'quv Markazi'}
+                {center?.name || (lang === 'ru' ? 'Учебный Центр' : "O'quv Markazi")}
               </h1>
             </div>
           </div>
           <button
-            onClick={() => navigate('/teacher/settings')}
-            className="rounded-full p-2 text-on-surface-variant hover:bg-surface-container active:scale-95 transition-all"
+            onClick={() => navigate('/admin/settings')}
+            className="rounded-full p-2 text-on-surface-variant hover:bg-surface-container active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
           >
             <Avatar name={user?.first_name || 'Admin'} photoUrl={user?.photo_url} size="sm" />
           </button>
@@ -87,6 +98,40 @@ export default function AdminDashboard() {
       </header>
 
       <main className="space-y-6 px-5 pt-5">
+        {/* Subscription Banner */}
+        {subscription && (subscription.status === 'expired' || (subscription.daysLeft > 0 && subscription.daysLeft <= 5)) && (
+          <div className={`rounded-3xl border p-4 flex items-center justify-between gap-3 ${
+            subscription.status === 'expired'
+              ? 'border-rose-500/40 bg-rose-500/10'
+              : 'border-amber-500/40 bg-amber-500/10'
+          }`}>
+            <div className="min-w-0">
+              <p className={`text-xs font-bold flex items-center gap-1.5 ${
+                subscription.status === 'expired' ? 'text-rose-500' : 'text-amber-500'
+              }`}>
+                <AlertTriangle size={14} />
+                {subscription.status === 'expired'
+                  ? (lang === 'ru' ? 'Подписка истекла' : 'Obuna muddati tugagan')
+                  : (lang === 'ru' ? `Осталось ${subscription.daysLeft} дн. подписки` : `Obuna tugashiga ${subscription.daysLeft} kun qoldi`)}
+              </p>
+              <p className="text-[11px] text-on-surface-variant mt-0.5 truncate">
+                {subscription.plan ? (lang === 'ru' ? subscription.plan.name_ru : subscription.plan.name_uz) : ''}
+              </p>
+            </div>
+            <button
+              onClick={() => {
+                haptic?.selection()
+                navigate('/admin/subscription')
+              }}
+              className={`shrink-0 rounded-full px-3.5 py-2 text-xs font-bold text-white ${
+                subscription.status === 'expired' ? 'bg-rose-500' : 'bg-amber-500'
+              }`}
+            >
+              {lang === 'ru' ? 'Оплатить' : "To'lash"}
+            </button>
+          </div>
+        )}
+
         {/* Metric Cards Grid */}
         <div className="grid grid-cols-2 gap-3">
           {/* Total Students */}
@@ -111,7 +156,7 @@ export default function AdminDashboard() {
               haptic?.selection()
               navigate('/admin/teachers')
             }}
-            className="cursor-pointer rounded-3xl border border-outline-variant/40 bg-surface-container-low p-4 shadow-sm active:scale-98 transition-all"
+            className="cursor-pointer rounded-3xl border border-outline-variant/40 bg-surface-container-low p-4 shadow-sm active:scale-98 transition-[transform,background-color,color,border-color,opacity]"
           >
             <div className="flex items-center justify-between text-secondary">
               <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-secondary/15">
@@ -133,7 +178,7 @@ export default function AdminDashboard() {
               haptic?.selection()
               navigate('/admin/groups')
             }}
-            className="cursor-pointer rounded-3xl border border-outline-variant/40 bg-surface-container-low p-4 shadow-sm active:scale-98 transition-all"
+            className="cursor-pointer rounded-3xl border border-outline-variant/40 bg-surface-container-low p-4 shadow-sm active:scale-98 transition-[transform,background-color,color,border-color,opacity]"
           >
             <div className="flex items-center justify-between text-tertiary">
               <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-tertiary/15">
@@ -155,7 +200,7 @@ export default function AdminDashboard() {
               haptic?.selection()
               navigate('/admin/rooms')
             }}
-            className="cursor-pointer rounded-3xl border border-outline-variant/40 bg-surface-container-low p-4 shadow-sm active:scale-98 transition-all"
+            className="cursor-pointer rounded-3xl border border-outline-variant/40 bg-surface-container-low p-4 shadow-sm active:scale-98 transition-[transform,background-color,color,border-color,opacity]"
           >
             <div className="flex items-center justify-between text-primary">
               <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/15">
@@ -174,13 +219,41 @@ export default function AdminDashboard() {
 
         {/* Center Treasury Overview */}
         <section className="rounded-3xl border border-outline-variant/40 bg-surface-container-low p-5 shadow-sm">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="text-base font-bold text-on-surface">
-              {lang === 'ru' ? 'Касса центра (месяц)' : 'Markaz kassasi (oylik)'}
+              {lang === 'ru' ? 'Касса центра' : 'Markaz kassasi'}
             </h2>
-            <span className="rounded-full bg-surface-container px-3 py-1 text-xs font-semibold text-on-surface-variant">
-              {collectionRate}% {lang === 'ru' ? 'собрано' : 'yig\'ildi'}
-            </span>
+            <div className="flex items-center gap-1.5">
+              <select
+                value={selectedMonth}
+                onChange={(e) => {
+                  haptic?.selection()
+                  setSelectedMonth(Number(e.target.value))
+                }}
+                className="rounded-lg border border-outline-variant/60 bg-surface px-2 py-1 text-[11px] font-bold text-on-surface"
+              >
+                {[...Array(12)].map((_, i) => (
+                  <option key={i + 1} value={i + 1}>
+                    {new Date(selectedYear, i, 1).toLocaleString(lang === 'ru' ? 'ru' : 'uz', { month: 'short' })}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={selectedYear}
+                onChange={(e) => {
+                  haptic?.selection()
+                  setSelectedYear(Number(e.target.value))
+                }}
+                className="rounded-lg border border-outline-variant/60 bg-surface px-2 py-1 text-[11px] font-bold text-on-surface"
+              >
+                {[now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map((yr) => (
+                  <option key={yr} value={yr}>{yr}</option>
+                ))}
+              </select>
+              <span className="rounded-full bg-surface-container px-2.5 py-1 text-[11px] font-semibold text-on-surface-variant">
+                {collectionRate}%
+              </span>
+            </div>
           </div>
 
           <div className="mt-4 grid grid-cols-2 gap-4">
@@ -205,7 +278,7 @@ export default function AdminDashboard() {
           {/* Progress bar */}
           <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-surface-container">
             <div
-              className="h-full rounded-full bg-emerald-500 transition-all duration-500"
+              className="h-full rounded-full bg-emerald-500 transition-[width] duration-500"
               style={{ width: `${Math.min(100, collectionRate)}%` }}
             />
           </div>
@@ -237,7 +310,7 @@ export default function AdminDashboard() {
                 haptic?.medium()
                 navigate('/admin/teachers')
               }}
-              className="flex items-center gap-3 rounded-2xl border border-brand/20 bg-brand/5 p-4 text-left active:scale-98 transition-all"
+              className="flex items-center gap-3 rounded-2xl border border-brand/20 bg-brand/5 p-4 text-left active:scale-98 transition-[transform,background-color,color,border-color,opacity]"
             >
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand text-on-brand shadow-sm">
                 <Plus size={20} />
@@ -257,7 +330,7 @@ export default function AdminDashboard() {
                 haptic?.medium()
                 navigate('/admin/rooms')
               }}
-              className="flex items-center gap-3 rounded-2xl border border-secondary/20 bg-secondary/5 p-4 text-left active:scale-98 transition-all"
+              className="flex items-center gap-3 rounded-2xl border border-secondary/20 bg-secondary/5 p-4 text-left active:scale-98 transition-[transform,background-color,color,border-color,opacity]"
             >
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-secondary text-on-secondary shadow-sm">
                 <Building2 size={20} />

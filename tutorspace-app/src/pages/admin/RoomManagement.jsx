@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { BottomNav } from '../../components/layout/BottomNav'
 import { Modal } from '../../components/ui/Modal'
+import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import {
@@ -21,7 +22,7 @@ export default function RoomManagement() {
   const { user, haptic } = useTelegram()
   const { lang } = useI18n()
 
-  const { data: roomsData, isLoading } = useAdminRooms(user?.id)
+  const { data: roomsData, isLoading, isError, error, refetch, isFetching } = useAdminRooms(user?.id)
   const createRoomMutation = useAdminCreateRoom()
   const deleteRoomMutation = useAdminDeleteRoom()
 
@@ -86,7 +87,7 @@ export default function RoomManagement() {
               haptic?.medium()
               setAddModalOpen(true)
             }}
-            className="flex items-center gap-1.5 rounded-full bg-brand px-3.5 py-2 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-all"
+            className="flex items-center gap-1.5 rounded-full bg-brand px-3.5 py-2 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
           >
             <Plus size={16} />
             <span>{lang === 'ru' ? 'Добавить' : 'Qo\'shish'}</span>
@@ -95,7 +96,9 @@ export default function RoomManagement() {
       </header>
 
       <main className="space-y-4 px-5 pt-4">
-        {isLoading ? (
+        {isError && !roomsData ? (
+          <QueryErrorState error={error} onRetry={refetch} retrying={isFetching} />
+        ) : isLoading ? (
           <div className="py-12 text-center text-on-surface-variant text-sm animate-pulse">
             {lang === 'ru' ? 'Загрузка аудиторий...' : 'Xonalar yuklanmoqda...'}
           </div>
@@ -135,7 +138,7 @@ export default function RoomManagement() {
                     </div>
                     <button
                       onClick={() => handleDeleteRoom(room.id)}
-                      className="rounded-xl p-2 text-rose-500 hover:bg-rose-500/10 active:scale-95 transition-all"
+                      className="rounded-xl p-2 text-rose-500 hover:bg-rose-500/10 active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
                     >
                       <Trash2 size={16} />
                     </button>
@@ -199,7 +202,7 @@ export default function RoomManagement() {
 
           <button
             onClick={handleCreateRoom}
-            className="w-full rounded-2xl bg-brand py-3.5 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-all"
+            className="w-full rounded-2xl bg-brand py-3.5 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
           >
             {lang === 'ru' ? 'Создать кабинет' : 'Xonani saqlash'}
           </button>

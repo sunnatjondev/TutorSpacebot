@@ -1,392 +1,441 @@
 import { useState } from 'react'
-import { CheckCircle, CreditCard, AlertTriangle, Infinity as InfinityIcon, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
+import {
+  CreditCard,
+  Check,
+  Copy,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  Send,
+  AlertCircle,
+  Infinity as InfinityIcon,
+  Building2,
+} from 'lucide-react'
+import { BottomNav } from '../../components/layout/BottomNav'
+import { Modal } from '../../components/ui/Modal'
 import { useTelegram, useTelegramBackButton } from '../../hooks/useTelegram'
-import { useBillingStatus, useCreateBillingOrder, useToggleAutoRenew } from '../../hooks/api/useTeacher'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
+import {
+  useBillingStatus,
+  useCreateBillingOrder,
+  useSubmitBillingPayment,
+  useCancelBillingOrder,
+} from '../../hooks/api/useTeacher'
+
+function formatLimit(value) {
+  if (value === null || value === undefined) {
+    return <InfinityIcon size={14} className="inline align-middle" />
+  }
+  return value
+}
 
 export default function Subscription() {
-  const { user, haptic, tg } = useTelegram()
+  const { user, haptic, openTelegramLink, showAlert, showConfirm } = useTelegram()
   const { lang } = useI18n()
   const navigate = useNavigate()
-  
-  useTelegramBackButton(() => navigate('/teacher/settings'))
+  const location = useLocation()
+  const isAdmin = location.pathname.startsWith('/admin')
 
-  const { data: subscription, isLoading } = useBillingStatus(user?.id)
-  const createOrder = useCreateBillingOrder()
-  const toggleAutoRenewMutation = useToggleAutoRenew()
-  
-  const [loadingPlan, setLoadingPlan] = useState(null)
+  useTelegramBackButton(() => navigate(isAdmin ? '/admin/settings' : '/teacher/settings'))
 
-  const handlePay = async (planId) => {
-    haptic?.selection()
-    setLoadingPlan(planId)
+  const { data, isLoading, error, refetch } = useBillingStatus(user?.id)
+  const createOrderMutation = useCreateBillingOrder()
+  const submitPaymentMutation = useSubmitBillingPayment()
+  const cancelOrderMutation = useCancelBillingOrder()
+
+  const [activeOrder, setActiveOrder] = useState(null)
+  const [note, setNote] = useState('')
+  const [copiedField, setCopiedField] = useState(null)
+
+  const isRu = lang === 'ru'
+
+  const handleCopy = async (value, field) => {
     try {
-      await createOrder.mutateAsync({ planId })
-      
-      const successMsg = lang === 'ru' 
-        ? 'Реквизиты для оплаты отправлены вам в личные сообщения бота. Пожалуйста, закройте это окно.'
-        : 'To\'lov ma\'lumotlari botga yuborildi. Iltimos, bu oynani yoping va botga qayting.'
-        
-      if (tg?.showAlert) {
-        tg.showAlert(successMsg, () => {
-          tg.close()
-        })
-      } else {
-        alert(successMsg)
-      }
+      await navigator.clipboard.writeText(String(value))
+      setCopiedField(field)
+      haptic?.success?.()
+      setTimeout(() => setCopiedField(null), 1800)
     } catch {
-      tg?.showAlert(lang === 'ru' ? 'Ошибка при создании заявки' : "So'rov yaratishda xatolik")
-    } finally {
-      setLoadingPlan(null)
+      await showAlert(String(value))
     }
+  }
+
+  const handleSelectPlan = async (plan) => {
+    haptic?.medium?.()
+    try {
+      const order = await createOrderMutation.mutateAsync({ planId: plan.slug })
+      setNote('')
+      setActiveOrder(order)
+      haptic?.success?.()
+    } catch (err) {
+      haptic?.error?.()
+      await showAlert(err.message || (isRu ? 'Не удалось создать заявку' : "Buyurtma yaratib bo'lmadi"))
+    }
+  }
+
+  const handleConfirmPaid = async () => {
+    if (!activeOrder?.orderId) return
+    haptic?.medium?.()
+    try {
+      await submitPaymentMutation.mutateAsync({ orderId: activeOrder.orderId, note: note.trim() })
+      const botUsername = activeOrder.botUsername || data?.botUsername || 'tutorspace_app_bot'
+      setActiveOrder(null)
+      haptic?.success?.()
+      await showAlert(
+        isRu
+          ? 'Отлично! Перейдите в чат с ботом и отправьте скриншот чека (или нажмите «Отправить без фото»).'
+          : "Ajoyib! Bot chatiga o'tib to'lov chekini (skrinshot) yuboring yoki «Rasmsiz yuborish» tugmasini bosing."
+      )
+      openTelegramLink(`https://t.me/${botUsername}`)
+    } catch (err) {
+      haptic?.error?.()
+      await showAlert(err.message || (isRu ? 'Ошибка отправки заявки' : "So'rov yuborishda xatolik"))
+    }
+  }
+
+  const handleCancelOrder = async (orderId) => {
+    const ok = await showConfirm(isRu ? 'Отменить эту заявку на оплату?' : "Ushbu to'lov so'rovini bekor qilasizmi?")
+    if (!ok) return
+    haptic?.warning?.()
+    try {
+      await cancelOrderMutation.mutateAsync(orderId)
+      if (activeOrder?.orderId === orderId) setActiveOrder(null)
+      haptic?.success?.()
+    } catch (err) {
+      haptic?.error?.()
+      await showAlert(err.message)
+    }
+  }
+
+  const statusMeta = (status) => {
+    if (status === 'paid') return { label: isRu ? 'Подтверждено' : 'Tasdiqlandi', cls: 'bg-emerald-500/15 text-emerald-500', icon: CheckCircle2 }
+    if (status === 'pending_review') return { label: isRu ? 'На проверке' : 'Tekshirilmoqda', cls: 'bg-amber-500/15 text-amber-500', icon: Clock }
+    if (status === 'preparing') return { label: isRu ? 'Ждёт чек' : 'Chek kutilmoqda', cls: 'bg-sky-500/15 text-sky-500', icon: Clock }
+    if (status === 'cancelled') return { label: isRu ? 'Отменено' : 'Bekor qilindi', cls: 'bg-rose-500/15 text-rose-500', icon: XCircle }
+    return { label: isRu ? 'Ожидает оплаты' : "To'lov kutilmoqda", cls: 'bg-surface-high text-on-surface-variant', icon: Clock }
   }
 
   if (isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-surface-lowest">
-        <div className="flex flex-col items-center gap-5">
-          <div className="h-10 w-10 rounded-full border-[3px] border-surface-container-highest border-t-brand animate-spin" />
-          <p className="m3-label text-on-surface-variant font-medium animate-pulse">Yuklanmoqda...</p>
-        </div>
+        <div className="h-10 w-10 rounded-full border-[3px] border-surface-container-highest border-t-brand animate-spin" />
       </div>
     )
   }
 
+  if (error || !data?.ok) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-surface-lowest px-6 text-center space-y-4">
+        <AlertCircle size={36} className="text-error" />
+        <p className="text-sm text-on-surface-variant">{error?.message || (isRu ? 'Ошибка загрузки подписки' : "Obuna ma'lumotlarini yuklab bo'lmadi")}</p>
+        <button className="m3-btn-filled px-6" onClick={() => refetch()}>
+          {isRu ? 'Повторить' : 'Qayta urinish'}
+        </button>
+        <BottomNav role={isAdmin ? 'admin' : 'teacher'} />
+      </div>
+    )
+  }
+
+  const { center, canManage, subscription, plans = [], transactions = [], cardNumber, cardHolder } = data
+  const usage = subscription?.usage || { teachersCount: 0, pendingInvitesCount: 0, groupsCount: 0, studentsCount: 0 }
+  const limits = subscription?.limits || {}
+  const activePlan = subscription?.plan
   const isExpired = subscription?.status === 'expired'
   const isTrial = subscription?.status === 'trial'
-  
-  const expiresAt = subscription?.expires_at ? new Date(subscription.expires_at) : null
-  const daysLeft = expiresAt ? Math.ceil((expiresAt - new Date()) / (1000 * 60 * 60 * 24)) : 0
-
-  // Infer plan if backend didn't join the plan object
-  let activePlan = subscription?.plan
-  if (!activePlan && subscription?.limits) {
-    if (subscription.limits.maxGroups === 4 && subscription.limits.maxStudents === 40) {
-      activePlan = {
-        slug: isTrial ? 'trial' : 'solo',
-        name_uz: isTrial ? 'Sinov' : 'Start',
-        name_ru: isTrial ? 'Пробный' : 'Start'
-      }
-    } else if (subscription.limits.maxGroups === 12 && subscription.limits.maxStudents === 120) {
-      activePlan = {
-        slug: 'pro',
-        name_uz: 'Pro',
-        name_ru: 'Pro'
-      }
-    } else if (!subscription.limits.maxGroups && !subscription.limits.maxStudents) {
-      activePlan = {
-        slug: 'center',
-        name_uz: 'Center',
-        name_ru: 'Center'
-      }
-    }
-  }
-
-  // Plan-specific dynamic styles for the ACTIVE STATUS CARD ONLY
-  const getActivePlanStyles = () => {
-    if (isExpired) {
-      return {
-        card: 'bg-red-500/10 border border-red-500/30 relative overflow-hidden rounded-[24px] p-5 transition-all duration-300',
-        title: 'text-red-300/85',
-        value: 'text-red-400 font-bold',
-        muted: 'text-red-300/70',
-        badge: 'bg-red-500/20 text-red-400 border border-red-500/30',
-        icon: 'text-red-400'
-      }
-    }
-    
-    const slug = activePlan?.slug
-    if (slug === 'solo') {
-      return {
-        card: 'bg-gradient-to-br from-[#4c1d95]/30 to-[#581c87]/10 border border-[#8b5cf6]/40 shadow-[0_0_20px_rgba(139,92,246,0.15)] relative overflow-hidden rounded-[24px] p-5 transition-all duration-300',
-        title: 'text-purple-200/80',
-        value: 'text-[#c084fc] font-bold',
-        muted: 'text-purple-200/60',
-        badge: 'bg-[#7c3aed]/30 text-[#c084fc] border border-[#7c3aed]/40 font-bold',
-        icon: 'text-[#c084fc]'
-      }
-    }
-
-    if (slug === 'pro') {
-      return {
-        card: 'bg-gradient-to-br from-[#581c87]/50 to-[#3b0764]/30 border border-[#a855f7]/60 shadow-[0_0_20px_rgba(168,85,247,0.2)] relative overflow-hidden rounded-[24px] p-5 transition-all duration-300',
-        title: 'text-purple-200/90',
-        value: 'text-[#d8b4fe] font-bold',
-        muted: 'text-purple-200/70',
-        badge: 'bg-[#9333ea]/40 text-[#d8b4fe] border border-[#a855f7]/60 font-bold',
-        icon: 'text-[#d8b4fe]'
-      }
-    }
-    
-    if (slug === 'center') {
-      return {
-        card: 'bg-gradient-to-br from-[#431407]/60 to-[#7c2d12]/10 border border-[#fb923c]/40 shadow-[0_0_20px_rgba(249,115,22,0.15)] relative overflow-hidden rounded-[24px] p-5 transition-all duration-300',
-        title: 'text-orange-200/80',
-        value: 'text-[#fdba74] font-bold',
-        muted: 'text-orange-200/60',
-        badge: 'bg-[#ea580c]/30 text-[#fdba74] border border-[#ea580c]/40 font-bold',
-        icon: 'text-[#fdba74]'
-      }
-    }
-    
-    // Trial / Default - keep it clean and standard, no heavy colors!
-    return {
-      card: 'bg-surface-container border border-outline-variant/30 shadow-m3-elevation-1 relative overflow-hidden rounded-[24px] p-5 transition-all duration-300',
-      title: 'text-on-surface font-medium',
-      value: 'text-on-surface font-bold',
-      muted: 'text-on-surface-variant',
-      badge: 'bg-brand/20 text-brand border border-brand/30',
-      icon: 'text-on-surface-variant'
-    }
-  }
-
-  const cardStyles = getActivePlanStyles()
+  const expiresLabel = subscription?.expiresAt
+    ? new Date(subscription.expiresAt).toLocaleDateString(isRu ? 'ru-RU' : 'uz-UZ', { day: 'numeric', month: 'long', year: 'numeric' })
+    : '—'
 
   return (
-    <div className="flex min-h-screen flex-col bg-surface-lowest pb-6">
-      {/* Header */}
-      <div className="px-4 pt-6 pb-2">
-        <h1 className="m3-display-md text-on-surface">
-          {lang === 'ru' ? 'Подписка' : 'Obuna'}
-        </h1>
-        <p className="text-sm text-on-surface-variant mt-0.5">
-          {lang === 'ru' ? 'Управление тарифом и возможности' : 'Ta\'rifni boshqarish va imkoniyatlar'}
-        </p>
-      </div>
-
-      <div className="px-4 pt-2 space-y-4 page-wrapper">
-        
-        {/* Status Card - Colored dynamically */}
-        <div className={cardStyles.card}>
-          {isExpired && (
-            <div className="absolute top-0 right-0 p-3 opacity-10">
-              <AlertTriangle size={64} className="text-red-500" />
-            </div>
-          )}
-          
-          <div className="flex items-center justify-between mt-1">
-            <div>
-              <p className={`text-sm ${cardStyles.muted}`}>
-                {lang === 'ru' ? 'Текущий статус' : 'Joriy holat'}
-              </p>
-              <h2 className={`text-2xl mt-1 ${cardStyles.value}`}>
-                {isExpired ? (lang === 'ru' ? 'Истёк' : 'Tugagan') 
-                  : isTrial ? (lang === 'ru' ? 'Пробный' : 'Sinov') 
-                  : (lang === 'ru' ? 'Активный' : 'Faol')}
-              </h2>
-            </div>
-            
-            {activePlan?.name_uz && (
-              <div className="text-right">
-                <p className={`text-sm ${cardStyles.muted}`}>
-                  {lang === 'ru' ? 'Ваш тариф' : 'Sizning ta\'rifingiz'}
-                </p>
-                <span className={`inline-block mt-1 text-sm px-3 py-1 rounded-lg ${cardStyles.badge}`}>
-                  {lang === 'ru' ? activePlan.name_ru : activePlan.name_uz}
-                </span>
-              </div>
-            )}
+    <div className="flex min-h-screen flex-col bg-surface-lowest text-on-surface">
+      <div className="page-wrapper px-4 pt-6 pb-28 space-y-5">
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-brand/15 text-brand">
+            <CreditCard size={22} />
           </div>
-          
-          {expiresAt && (
-            <p className={`text-sm mt-3 flex items-center gap-2 ${cardStyles.muted}`}>
-              <CreditCard size={16} className={cardStyles.icon} /> 
-              <span className="font-medium">
-                {daysLeft > 0 
-                  ? (lang === 'ru' ? `Осталось дней: ${daysLeft}` : `Qolgan kunlar: ${daysLeft}`)
-                  : (lang === 'ru' ? 'Подписка закончилась' : 'Obuna yakunlangan')}
-              </span>
+          <div className="min-w-0">
+            <h1 className="text-xl font-extrabold truncate">
+              {isRu ? 'Подписка' : 'Obuna'}
+            </h1>
+            <p className="text-xs text-on-surface-variant flex items-center gap-1 truncate">
+              <Building2 size={12} /> {center?.name || 'Workspace'}
             </p>
-          )}
+          </div>
         </div>
 
-        {/* Limits Info - Reverted to clean style */}
-        {!isExpired && subscription?.limits && (
-          <div className="m3-card space-y-3">
-            <h3 className="font-bold text-on-surface text-sm">{lang === 'ru' ? 'Ваши лимиты' : 'Sizning limitlaringiz'}</h3>
-            <div className="flex items-center justify-between">
-              <span className="text-on-surface-variant text-sm">{lang === 'ru' ? 'Группы' : 'Guruhlar'}</span>
-              <span className="font-bold text-on-surface">
-                {subscription.limits.maxGroups || <InfinityIcon size={18} className="inline"/>}
-              </span>
+        {/* Current Plan Card */}
+        <section className={`rounded-3xl border p-5 space-y-4 ${
+          isExpired
+            ? 'border-rose-500/40 bg-rose-500/10'
+            : isTrial
+            ? 'border-amber-500/40 bg-amber-500/10'
+            : 'border-brand/30 bg-brand/10'
+        }`}>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
+                {isRu ? 'Текущий тариф' : 'Joriy tarif'}
+              </p>
+              <h2 className="text-2xl font-extrabold mt-0.5">
+                {activePlan ? (isRu ? activePlan.name_ru : activePlan.name_uz) : '—'}
+              </h2>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-on-surface-variant text-sm">{lang === 'ru' ? 'Студенты' : 'Talabalar'}</span>
-              <span className="font-bold text-on-surface">
-                {subscription.limits.maxStudents || <InfinityIcon size={18} className="inline"/>}
-              </span>
+            <span className={`rounded-full px-3 py-1 text-xs font-bold ${
+              isExpired
+                ? 'bg-rose-500 text-white'
+                : isTrial
+                ? 'bg-amber-500 text-white'
+                : 'bg-emerald-600 text-white'
+            }`}>
+              {isExpired
+                ? (isRu ? 'Истёк' : 'Tugagan')
+                : isTrial
+                ? (isRu ? `Триал · ${subscription?.daysLeft || 0} дн.` : `Sinov · ${subscription?.daysLeft || 0} kun`)
+                : (isRu ? `Активен · ${subscription?.daysLeft || 0} дн.` : `Faol · ${subscription?.daysLeft || 0} kun`)}
+            </span>
+          </div>
+
+          <p className="text-xs text-on-surface-variant">
+            {isExpired
+              ? (isRu ? 'Срок действия закончился. Оплатите тариф ниже, чтобы продолжить создавать группы, уроки и учеников.' : "Obuna muddati tugagan. Yangi guruh, dars va o'quvchi qo'shish uchun tarifni yangilang.")
+              : (isRu ? `Действует до: ${expiresLabel}` : `Amal qilish muddati: ${expiresLabel}`)}
+          </p>
+
+          {/* Usage grid */}
+          <div className="grid grid-cols-3 gap-2 pt-1">
+            <div className="rounded-2xl bg-surface/70 p-3 text-center">
+              <p className="text-[10px] font-semibold text-on-surface-variant">{isRu ? 'Учителя' : "O'qituvchilar"}</p>
+              <p className="text-sm font-extrabold mt-1">
+                {usage.teachersCount + usage.pendingInvitesCount} / {formatLimit(limits.maxTeachers)}
+              </p>
             </div>
+            <div className="rounded-2xl bg-surface/70 p-3 text-center">
+              <p className="text-[10px] font-semibold text-on-surface-variant">{isRu ? 'Группы' : 'Guruhlar'}</p>
+              <p className="text-sm font-extrabold mt-1">
+                {usage.groupsCount} / {formatLimit(limits.maxGroups)}
+              </p>
+            </div>
+            <div className="rounded-2xl bg-surface/70 p-3 text-center">
+              <p className="text-[10px] font-semibold text-on-surface-variant">{isRu ? 'Ученики' : "O'quvchilar"}</p>
+              <p className="text-sm font-extrabold mt-1">
+                {usage.studentsCount} / {formatLimit(limits.maxStudents)}
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {!canManage && (
+          <div className="m3-card text-xs text-on-surface-variant">
+            {isRu
+              ? 'Управлять подпиской и оплачивать тариф может только владелец / администратор вашего учебного центра.'
+              : "Obunani boshqarish va to'lov qilish faqat o'quv markazingiz egasi / administratori uchun mavjud."}
           </div>
         )}
 
-        {/* Auto Renew Card */}
-        <div className="m3-card space-y-3">
-          <div className="flex justify-between items-center">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
-                <RefreshCw size={18} />
-              </div>
-              <div>
-                <h4 className="text-sm font-bold text-on-surface">
-                  {lang === 'ru' ? 'Автопродление' : "Avtomatik uzaytirish"}
-                </h4>
-                <p className="text-xs text-on-surface-variant font-medium">
-                  {subscription?.auto_renew 
-                    ? (lang === 'ru' ? 'Включено' : 'Yoqilgan') 
-                    : (lang === 'ru' ? 'Выключено' : 'O\'chirilgan')}
-                </p>
-              </div>
+        {/* Plans List */}
+        {canManage && (
+          <section className="space-y-3">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-on-surface-variant">
+              {isRu ? 'Тарифные планы (30 дней)' : 'Tarif rejalari (30 kun)'}
+            </h2>
+            <div className="space-y-3">
+              {plans.map((plan) => {
+                const isCurrent = activePlan?.slug === plan.slug && !isExpired && !isTrial
+                return (
+                  <div
+                    key={plan.id}
+                    className={`rounded-3xl border p-4 space-y-3 ${
+                      isCurrent ? 'border-brand bg-brand/5' : 'border-outline-variant/40 bg-surface-container-low'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h3 className="text-base font-extrabold">{isRu ? plan.name_ru : plan.name_uz}</h3>
+                        <p className="text-xs text-on-surface-variant mt-0.5">
+                          {isRu ? 'Оплата переводом · ручное подтверждение' : "Karta orqali o'tkazma · qo'lda tasdiqlash"}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-lg font-extrabold text-brand">{formatUZS(plan.price_uzs)}</p>
+                        <p className="text-[10px] text-on-surface-variant">/ {isRu ? 'мес' : 'oy'}</p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 text-xs">
+                      <span className="rounded-xl bg-surface-container px-2.5 py-1 font-semibold">
+                        {isRu ? 'Учителей:' : "O'qituvchi:"} {formatLimit(plan.max_teachers)}
+                      </span>
+                      <span className="rounded-xl bg-surface-container px-2.5 py-1 font-semibold">
+                        {isRu ? 'Групп:' : 'Guruh:'} {formatLimit(plan.max_groups)}
+                      </span>
+                      <span className="rounded-xl bg-surface-container px-2.5 py-1 font-semibold">
+                        {isRu ? 'Учеников:' : "O'quvchi:"} {formatLimit(plan.max_students)}
+                      </span>
+                    </div>
+
+                    <button
+                      onClick={() => handleSelectPlan(plan)}
+                      disabled={createOrderMutation.isPending}
+                      className="m3-btn-filled w-full py-3 text-xs font-bold"
+                    >
+                      {isCurrent
+                        ? (isRu ? 'Продлить ещё на 30 дней' : 'Yana 30 kunga uzaytirish')
+                        : (isRu ? 'Выбрать и оплатить' : "Tanlash va to'lash")}
+                    </button>
+                  </div>
+                )
+              })}
             </div>
-            <button
-              type="button"
-              disabled={toggleAutoRenewMutation.isPending || isExpired}
-              onClick={() => {
-                haptic?.selection()
-                toggleAutoRenewMutation.mutate({ autoRenew: !subscription?.auto_renew })
-              }}
-              className={`toggle ${subscription?.auto_renew ? 'bg-primary' : 'bg-surface-highest'} ${toggleAutoRenewMutation.isPending || isExpired ? 'opacity-50 cursor-not-allowed' : ''}`}
-            >
-              <span className={`toggle-knob ${subscription?.auto_renew ? 'translate-x-5 bg-on-primary' : 'translate-x-0 bg-outline'}`} />
-            </button>
-          </div>
-          <p className="text-xs text-on-surface-variant leading-relaxed">
-            {lang === 'ru' 
-              ? 'Если автопродление включено, за 1 день до окончания срока бот отправит вам счёт для быстрого продления в 1 клик.' 
-              : "Agar avtomatik uzaytirish yoqilgan bo'lsa, obuna tugashidan 1 kun oldin biz sizga 1 marta bosish orqali uzaytirish uchun hisob-faktura yuboramiz."}
-          </p>
-        </div>
+          </section>
+        )}
 
-        {/* Change/Cancel Info Card */}
-        <div className="m3-card space-y-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
-              <ShieldCheck size={18} />
+        {/* Recent Billing Transactions */}
+        {transactions.length > 0 && (
+          <section className="space-y-3">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-on-surface-variant">
+              {isRu ? 'История заявок' : "To'lov so'rovlari tarixi"}
+            </h2>
+            <div className="space-y-2">
+              {transactions.map((tx) => {
+                const meta = statusMeta(tx.status)
+                const StatusIcon = meta.icon
+                const canResume = canManage && ['pending', 'preparing'].includes(tx.status)
+                return (
+                  <div key={tx.id} className="rounded-2xl border border-outline-variant/40 bg-surface-container-low p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold truncate">
+                          {tx.plan ? (isRu ? tx.plan.name_ru : tx.plan.name_uz) : 'Plan'} · {formatUZS(tx.amount)}
+                        </p>
+                        <p className="text-[11px] text-on-surface-variant font-mono">
+                          {tx.reference_code || tx.id.slice(0, 8)} · {new Date(tx.created_at).toLocaleDateString(isRu ? 'ru-RU' : 'uz-UZ')}
+                        </p>
+                      </div>
+                      <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold shrink-0 ${meta.cls}`}>
+                        <StatusIcon size={11} /> {meta.label}
+                      </span>
+                    </div>
+
+                    {canResume && (
+                      <div className="flex gap-2 pt-1">
+                        <button
+                          onClick={() => {
+                            setNote(tx.receipt_note || '')
+                            setActiveOrder({
+                              orderId: tx.id,
+                              referenceCode: tx.reference_code || tx.id.slice(0, 8),
+                              amount: tx.amount,
+                              plan: tx.plan,
+                              cardNumber,
+                              cardHolder,
+                              botUsername: data.botUsername,
+                            })
+                          }}
+                          className="m3-btn-sm-filled flex-1 text-xs"
+                        >
+                          {isRu ? 'Отправить чек' : 'Chek yuborish'}
+                        </button>
+                        <button
+                          onClick={() => handleCancelOrder(tx.id)}
+                          className="m3-btn-sm-tonal text-xs text-rose-500"
+                        >
+                          {isRu ? 'Отмена' : 'Bekor qilish'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
             </div>
-            <h4 className="text-sm font-bold text-on-surface">
-              {lang === 'ru' ? 'Смена и отмена тарифа' : "Ta'rifni o'zgartirish va bekor qilish"}
-            </h4>
-          </div>
-          <p className="text-xs text-on-surface-variant leading-relaxed">
-            {lang === 'ru' 
-              ? 'Вы можете сменить тариф в любое время, купив новый. Неиспользованные дни автоматически прибавятся. Для отмены просто не оплачивайте следующий месяц — автоматических списаний нет.' 
-              : "Ta'rifingizni xohlagan vaqtda yangisini sotib olib o'zgartirishingiz mumkin. Qoldiq kunlar avtomatik qo'shiladi. Obunani bekor qilish uchun keyingi oy to'lov qilmasangiz kifoya — avtomatik yechib olish yo'q."}
-          </p>
-        </div>
-
-        <h3 className="font-bold text-on-surface text-lg pt-2">
-          {lang === 'ru' ? 'Тарифные планы' : 'Ta\'rif rejalari'}
-        </h3>
-
-        {/* Start Plan */}
-        <div className="relative overflow-hidden rounded-[28px] border-[1px] border-[#8b5cf6]/40 bg-gradient-to-br from-[#4c1d95]/30 to-[#581c87]/10 p-6">
-          <div className="absolute top-0 right-0 -mr-8 -mt-8 h-32 w-32 rounded-full bg-[#8b5cf6] opacity-15 blur-2xl" />
-          <div className="absolute top-4 right-4 bg-[#7c3aed]/30 text-[#c084fc] border border-[#7c3aed]/40 text-[11px] tracking-wider uppercase font-extrabold px-3 py-1 rounded-full">
-            {lang === 'ru' ? 'Старт' : 'Start'}
-          </div>
-          <h3 className="text-2xl font-black text-white relative z-10">Start</h3>
-          <div className="mt-2 flex items-baseline gap-1 relative z-10">
-            <span className="text-3xl font-extrabold text-[#c084fc]">{formatUZS(89000)}</span>
-            <span className="text-sm font-semibold text-[#c084fc]/70">/ {lang === 'ru' ? 'мес' : 'oy'}</span>
-          </div>
-          
-          <ul className="space-y-3 mt-6 text-on-surface text-sm font-medium relative z-10">
-            <li className="flex items-center gap-3"><CheckCircle size={18} className="text-[#a855f7] shrink-0"/> <span className="text-white/90">{lang === 'ru' ? 'До 4 групп' : '4 ta gacha guruh'}</span></li>
-            <li className="flex items-center gap-3"><CheckCircle size={18} className="text-[#a855f7] shrink-0"/> <span className="text-white/90">{lang === 'ru' ? 'До 40 учеников' : '40 ta gacha o\'quvchi'}</span></li>
-            <li className="flex items-center gap-3"><CheckCircle size={18} className="text-[#a855f7] shrink-0"/> <span className="text-white/90">{lang === 'ru' ? 'Напоминания об оплатах' : 'To\'lov eslatmalari'}</span></li>
-            <li className="flex items-center gap-3"><CheckCircle size={18} className="text-[#a855f7] shrink-0"/> <span className="text-white/90">{lang === 'ru' ? 'Расписание и домашние задания' : 'Dars jadvali va vazifalar'}</span></li>
-          </ul>
-
-          <button 
-            onClick={() => handlePay('solo')}
-            disabled={loadingPlan !== null || (!isExpired && activePlan?.slug === 'solo')}
-            className={`w-full mt-8 h-[52px] rounded-2xl font-bold shadow-[0_0_20px_rgba(139,92,246,0.3)] transition-all flex items-center justify-center gap-2 relative z-10 ${
-              !isExpired && activePlan?.slug === 'solo'
-                ? 'bg-white/10 text-white/50 cursor-not-allowed shadow-none border border-white/10'
-                : 'bg-gradient-to-r from-[#7c3aed] to-[#8b5cf6] text-white active:scale-95 disabled:opacity-50'
-            }`}
-          >
-            {loadingPlan === 'solo' ? <div className="h-5 w-5 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : null}
-            {!isExpired && activePlan?.slug === 'solo'
-              ? (lang === 'ru' ? 'Активный' : 'Faol')
-              : (lang === 'ru' ? 'Оплатить' : 'To\'lash')}
-          </button>
-        </div>
-
-        {/* Pro Plan (Popular) */}
-        <div className="relative overflow-hidden rounded-[28px] border-[2px] border-[#a855f7] bg-gradient-to-br from-[#581c87]/50 to-[#3b0764]/30 p-6 shadow-[0_0_25px_rgba(168,85,247,0.25)]">
-          <div className="absolute top-0 right-0 -mr-8 -mt-8 h-36 w-36 rounded-full bg-[#9333ea] opacity-25 blur-2xl" />
-          <div className="absolute top-4 right-4 bg-gradient-to-r from-[#9333ea] to-[#c084fc] text-white text-[11px] tracking-wider uppercase font-extrabold px-3 py-1 rounded-full shadow-md flex items-center gap-1">
-            <Sparkles size={12} />
-            <span>{lang === 'ru' ? 'Популярный' : 'Mashhur'}</span>
-          </div>
-          <h3 className="text-2xl font-black text-white relative z-10">Pro</h3>
-          <div className="mt-2 flex items-baseline gap-1 relative z-10">
-            <span className="text-3xl font-extrabold text-[#d8b4fe]">{formatUZS(189000)}</span>
-            <span className="text-sm font-semibold text-[#d8b4fe]/70">/ {lang === 'ru' ? 'мес' : 'oy'}</span>
-          </div>
-          
-          <ul className="space-y-3 mt-6 text-on-surface text-sm font-medium relative z-10">
-            <li className="flex items-center gap-3"><CheckCircle size={18} className="text-[#c084fc] shrink-0"/> <span className="text-white/90">{lang === 'ru' ? 'До 12 групп' : '12 ta gacha guruh'}</span></li>
-            <li className="flex items-center gap-3"><CheckCircle size={18} className="text-[#c084fc] shrink-0"/> <span className="text-white/90">{lang === 'ru' ? 'До 120 учеников' : '120 ta gacha o\'quvchi'}</span></li>
-            <li className="flex items-center gap-3"><CheckCircle size={18} className="text-[#c084fc] shrink-0"/> <span className="text-white/90">{lang === 'ru' ? 'Подробная аналитика и графики' : 'Batafsil analitika va grafiklar'}</span></li>
-            <li className="flex items-center gap-3"><CheckCircle size={18} className="text-[#c084fc] shrink-0"/> <span className="text-white/90">{lang === 'ru' ? 'Экспорт отчётов в Excel' : 'Excel formatida hisobotlar'}</span></li>
-            <li className="flex items-center gap-3"><CheckCircle size={18} className="text-[#c084fc] shrink-0"/> <span className="text-white/90">{lang === 'ru' ? 'Авто-напоминания должникам' : 'Qarzdorlarga avto-eslatmalar'}</span></li>
-          </ul>
-
-          <button 
-            onClick={() => handlePay('pro')}
-            disabled={loadingPlan !== null || (!isExpired && activePlan?.slug === 'pro')}
-            className={`w-full mt-8 h-[52px] rounded-2xl font-bold shadow-[0_0_20px_rgba(168,85,247,0.4)] transition-all flex items-center justify-center gap-2 relative z-10 ${
-              !isExpired && activePlan?.slug === 'pro'
-                ? 'bg-white/10 text-white/50 cursor-not-allowed shadow-none border border-white/10'
-                : 'bg-gradient-to-r from-[#9333ea] to-[#a855f7] text-white active:scale-95 disabled:opacity-50'
-            }`}
-          >
-            {loadingPlan === 'pro' ? <div className="h-5 w-5 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : null}
-            {!isExpired && activePlan?.slug === 'pro'
-              ? (lang === 'ru' ? 'Активный' : 'Faol')
-              : (lang === 'ru' ? 'Оплатить' : 'To\'lash')}
-          </button>
-        </div>
-
-        {/* Center Plan */}
-        <div className="relative overflow-hidden rounded-[28px] border-[1px] border-[#fb923c]/40 bg-gradient-to-br from-[#431407]/60 to-[#7c2d12]/10 p-6">
-          <div className="absolute top-0 left-0 -ml-8 -mt-8 h-32 w-32 rounded-full bg-[#fb923c] opacity-10 blur-2xl" />
-          <div className="absolute top-4 right-4 bg-gradient-to-r from-[#f97316] to-[#fb923c] text-white text-[11px] tracking-wider uppercase font-extrabold px-3 py-1 rounded-full shadow-md">
-            {lang === 'ru' ? 'Бизнес' : 'Biznes'}
-          </div>
-          <h3 className="text-2xl font-black text-white relative z-10">Center</h3>
-          <div className="mt-2 flex items-baseline gap-1 relative z-10">
-            <span className="text-3xl font-extrabold text-[#fdba74]">{formatUZS(390000)}</span>
-            <span className="text-sm font-semibold text-[#fdba74]/70">/ {lang === 'ru' ? 'мес' : 'oy'}</span>
-          </div>
-          
-          <ul className="space-y-3 mt-6 text-on-surface text-sm font-medium relative z-10">
-            <li className="flex items-center gap-3"><CheckCircle size={18} className="text-[#fb923c] shrink-0"/> <span className="text-white/90">{lang === 'ru' ? 'Безлимитные группы' : 'Cheksiz guruhlar'}</span></li>
-            <li className="flex items-center gap-3"><CheckCircle size={18} className="text-[#fb923c] shrink-0"/> <span className="text-white/90">{lang === 'ru' ? 'Безлимитные ученики' : 'Cheksiz talabalar'}</span></li>
-            <li className="flex items-center gap-3"><CheckCircle size={18} className="text-[#fb923c] shrink-0"/> <span className="text-white/90">{lang === 'ru' ? 'Все функции платформы' : 'Barcha premium imkoniyatlar'}</span></li>
-            <li className="flex items-center gap-3"><CheckCircle size={18} className="text-[#fb923c] shrink-0"/> <span className="text-white/90">{lang === 'ru' ? 'Приоритетная поддержка' : 'Ustuvor qo\'llab-quvvatlash'}</span></li>
-          </ul>
-
-          <button 
-            onClick={() => handlePay('center')}
-            disabled={loadingPlan !== null || (!isExpired && activePlan?.slug === 'center')}
-            className={`w-full mt-8 h-[52px] rounded-2xl font-bold shadow-[0_0_20px_rgba(234,88,12,0.3)] transition-all flex items-center justify-center gap-2 relative z-10 ${
-              !isExpired && activePlan?.slug === 'center'
-                ? 'bg-white/10 text-white/50 cursor-not-allowed shadow-none border border-white/10'
-                : 'bg-gradient-to-r from-[#ea580c] to-[#f97316] text-white active:scale-95 disabled:opacity-50'
-            }`}
-          >
-            {loadingPlan === 'center' ? <div className="h-5 w-5 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : null}
-            {!isExpired && activePlan?.slug === 'center'
-              ? (lang === 'ru' ? 'Активный' : 'Faol')
-              : (lang === 'ru' ? 'Оплатить' : 'To\'lash')}
-          </button>
-        </div>
-
+          </section>
+        )}
       </div>
+
+      {/* Manual Payment Modal */}
+      <Modal
+        isOpen={Boolean(activeOrder)}
+        onClose={() => setActiveOrder(null)}
+        title={isRu ? 'Ручная оплата переводом' : "Karta orqali qo'lda to'lash"}
+      >
+        {activeOrder && (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-surface-container p-4 space-y-2.5 text-sm">
+              <div className="flex justify-between">
+                <span className="text-on-surface-variant">{isRu ? 'Тариф:' : 'Tarif:'}</span>
+                <span className="font-bold">{activeOrder.plan ? (isRu ? activeOrder.plan.name_ru : activeOrder.plan.name_uz) : '—'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-on-surface-variant">{isRu ? 'Сумма:' : 'Summa:'}</span>
+                <span className="font-extrabold text-brand">{formatUZS(activeOrder.amount)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-outline-variant/30">
+                <div>
+                  <p className="text-[11px] text-on-surface-variant">{isRu ? 'Номер карты' : 'Karta raqami'}</p>
+                  <p className="font-mono font-bold text-sm">{activeOrder.cardNumber || cardNumber}</p>
+                  {(activeOrder.cardHolder || cardHolder) && (
+                    <p className="text-[11px] text-on-surface-variant">{activeOrder.cardHolder || cardHolder}</p>
+                  )}
+                </div>
+                <button
+                  onClick={() => handleCopy(activeOrder.cardNumber || cardNumber, 'card')}
+                  className="rounded-xl bg-brand/15 px-3 py-2 text-xs font-bold text-brand flex items-center gap-1"
+                >
+                  {copiedField === 'card' ? <Check size={14} /> : <Copy size={14} />}
+                  <span>{copiedField === 'card' ? (isRu ? 'ОК' : 'OK') : (isRu ? 'Копир.' : 'Nusxa')}</span>
+                </button>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-outline-variant/30">
+                <div>
+                  <p className="text-[11px] text-on-surface-variant">{isRu ? 'Код платежа' : "To'lov kodi"}</p>
+                  <p className="font-mono font-bold">{activeOrder.referenceCode}</p>
+                </div>
+                <button
+                  onClick={() => handleCopy(activeOrder.referenceCode, 'ref')}
+                  className="rounded-xl bg-surface-high px-3 py-2 text-xs font-bold flex items-center gap-1"
+                >
+                  {copiedField === 'ref' ? <Check size={14} /> : <Copy size={14} />}
+                  <span>{isRu ? 'Код' : 'Kod'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-bold text-on-surface-variant">
+                {isRu ? 'Комментарий (последние 4 цифры карты, имя и т.д.)' : "Izoh (karta oxirgi 4 raqami, ism va h.k.)"}
+              </label>
+              <input
+                className="m3-input"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder={isRu ? 'Например: оплатил с карты *1234' : 'Masalan: *1234 kartadan yubordim'}
+              />
+            </div>
+
+            <button
+              onClick={handleConfirmPaid}
+              disabled={submitPaymentMutation.isPending}
+              className="m3-btn-filled w-full py-3.5 flex items-center justify-center gap-2 text-xs font-bold"
+            >
+              <Send size={15} />
+              <span>
+                {submitPaymentMutation.isPending
+                  ? (isRu ? 'Отправка...' : 'Yuborilmoqda...')
+                  : (isRu ? 'Я перевёл — отправить чек в бот' : "O'tkazdim — botda chek yuborish")}
+              </span>
+            </button>
+
+            <p className="text-[11px] text-center text-on-surface-variant">
+              {isRu
+                ? 'После нажатия откроется бот — отправьте туда скриншот перевода. Администратор проверит платёж и активирует подписку.'
+                : "Tugmani bosgach bot ochiladi — o'tkazma skrinshotini yuboring. Administrator tekshirib obunani faollashtiradi."}
+            </p>
+          </div>
+        )}
+      </Modal>
+
+      <BottomNav role={isAdmin ? 'admin' : 'teacher'} />
     </div>
   )
 }

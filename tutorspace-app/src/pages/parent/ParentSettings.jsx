@@ -66,7 +66,7 @@ export default function ParentSettings() {
           </p>
           <div className="flex gap-2">
             <button onClick={() => { if (theme !== 'light') { toggleTheme(); haptic?.selection() } }}
-              className={`chip flex-1 flex justify-center items-center gap-2 transition-all duration-200 ${
+              className={`chip flex-1 flex justify-center items-center gap-2 transition-colors duration-200 ${
                 theme === 'light'
                   ? 'bg-brand text-on-primary font-bold shadow-glow-sm scale-105'
                   : 'bg-surface-high text-on-surface-variant'
@@ -74,7 +74,7 @@ export default function ParentSettings() {
               <Sun size={14} /> {lang === 'ru' ? 'Светлая' : 'Yorug\''}
             </button>
             <button onClick={() => { if (theme !== 'dark') { toggleTheme(); haptic?.selection() } }}
-              className={`chip flex-1 flex justify-center items-center gap-2 transition-all duration-200 ${
+              className={`chip flex-1 flex justify-center items-center gap-2 transition-colors duration-200 ${
                 theme === 'dark'
                   ? 'bg-brand text-on-primary font-bold shadow-glow-sm scale-105'
                   : 'bg-surface-high text-on-surface-variant'
@@ -92,7 +92,7 @@ export default function ParentSettings() {
           <div className="flex gap-2">
             {languages.map(l => (
               <button key={l} onClick={() => { setLanguage(l); haptic?.selection() }}
-                className={`chip whitespace-nowrap transition-all duration-200 ${
+                className={`chip whitespace-nowrap transition-colors duration-200 ${
                   lang === l
                     ? 'bg-brand text-on-primary font-bold shadow-glow-sm scale-105'
                     : 'bg-surface-high text-on-surface-variant'

@@ -1,30 +1,45 @@
-import { supabase, requireServiceSupabase, requireUserRow } from '../db.js'
-import { checkTeacherSubscription } from './authService.js'
+import { supabase, requireServiceSupabase, requireUserRow, requireCenterId } from '../db.js'
 
 export async function handleTeacherExport(telegramUser, body) {
   requireServiceSupabase()
   const user = await requireUserRow(telegramUser)
   
-  if (user.role !== 'teacher') throw new Error('Only teachers can export data')
-  
-  // Feature Gate: Only Center plans can export data
-  const subscription = await checkTeacherSubscription(user.id)
-  if (subscription?.plan?.slug !== 'center') {
-    throw { status: 403, message: 'Export is only available on the Center plan.' }
+  if (user.role !== 'teacher' && user.role !== 'admin') {
+    const err = new Error('Only teachers and administrators can export data')
+    err.status = 403
+    throw err
   }
 
   const exportType = body.type || 'payments' // 'payments' or 'students'
 
   if (exportType === 'payments') {
-    const { data: payments, error } = await supabase
+    let query = supabase
       .from('payments')
       .select(`
         id, amount, status, method, period_month, period_year, paid_at,
         student:users!payments_student_id_fkey(first_name, last_name, username),
         group:groups(name, subject)
       `)
-      .eq('teacher_id', user.id)
       .order('created_at', { ascending: false })
+
+    if (user.role === 'admin') {
+      const centerId = requireCenterId(user)
+      const { data: centerGroups, error: groupsError } = await supabase
+        .from('groups')
+        .select('id')
+        .eq('center_id', centerId)
+      if (groupsError) throw groupsError
+      const groupIds = (centerGroups || []).map((g) => g.id)
+      if (!groupIds.length) {
+        const emptyCsv = Buffer.from('ID,Student Name,Username,Group,Subject,Amount,Status,Method,Period,Paid At', 'utf-8').toString('base64')
+        return { ok: true, data: emptyCsv, filename: `payments_export_${Date.now()}.csv` }
+      }
+      query = query.in('group_id', groupIds)
+    } else {
+      query = query.eq('teacher_id', user.id)
+    }
+
+    const { data: payments, error } = await query
 
     if (error) throw error
 

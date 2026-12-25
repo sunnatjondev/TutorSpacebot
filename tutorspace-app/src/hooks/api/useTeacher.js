@@ -14,6 +14,8 @@ import {
   createPayment as apiCreatePayment,
   fetchBillingStatus,
   createBillingOrder,
+  submitBillingPayment,
+  cancelBillingOrder,
   toggleAutoRenew,
   fetchTeacherExport,
   fetchTeacherSalary,
@@ -206,15 +208,39 @@ export function useBillingStatus(telegramId) {
     queryFn: async () => {
       const data = await fetchBillingStatus()
       if (!data.ok) throw new Error(data.error || 'Failed to fetch billing status')
-      return data.subscription
+      return data
     },
     enabled: !!telegramId,
   })
 }
 
 export function useCreateBillingOrder() {
+  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (payload) => createBillingOrder(payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['billing-status'] })
+    },
+  })
+}
+
+export function useSubmitBillingPayment() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (payload) => submitBillingPayment(payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['billing-status'] })
+    },
+  })
+}
+
+export function useCancelBillingOrder() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (orderId) => cancelBillingOrder(orderId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['billing-status'] })
+    },
   })
 }
 

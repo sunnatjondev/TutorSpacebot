@@ -15,6 +15,7 @@ import {
 import { BottomNav } from '../../components/layout/BottomNav'
 import { Modal } from '../../components/ui/Modal'
 import { Avatar } from '../../components/ui/Avatar'
+import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
@@ -36,8 +37,8 @@ export default function TeacherManagement() {
   const [selectedYear, setSelectedYear] = useState(now.getFullYear())
 
   // Queries
-  const { data: teachersData, isLoading: loadingTeachers } = useAdminTeachers(user?.id)
-  const { data: payrollData, isLoading: loadingPayroll } = useAdminPayroll(user?.id, selectedMonth, selectedYear)
+  const { data: teachersData, isLoading: loadingTeachers, isError: teachersError, error: teachersErr, refetch: refetchTeachers, isFetching: fetchingTeachers } = useAdminTeachers(user?.id)
+  const { data: payrollData, isLoading: loadingPayroll, isError: payrollError, error: payrollErr, refetch: refetchPayroll, isFetching: fetchingPayroll } = useAdminPayroll(user?.id, selectedMonth, selectedYear)
 
   // Mutations
   const updateTeacherMutation = useAdminUpdateTeacher()
@@ -66,9 +67,15 @@ export default function TeacherManagement() {
       })
       setCreatedInviteLink(res.inviteLink)
       haptic?.success?.()
-    } catch {
+    } catch (err) {
       haptic?.error?.()
-      alert(lang === 'ru' ? 'Ошибка при создании приглашения' : 'Taklif yaratishda xatolik yuz berdi')
+      if (err?.message === 'subscription_expired') {
+        alert(lang === 'ru' ? 'Срок подписки истёк! Продлите подписку в разделе Настройки → Подписка.' : "Obuna muddati tugagan! Sozlamalar → Obuna bo'limida yangilang.")
+      } else if (err?.message === 'plan_limit_reached') {
+        alert(lang === 'ru' ? 'Достигнут лимит учителей вашего тарифа! Обновите подписку.' : "Tarifingizdagi o'qituvchilar limitiga yetdingiz! Obunani yangilang.")
+      } else {
+        alert(err?.message || (lang === 'ru' ? 'Ошибка при создании приглашения' : 'Taklif yaratishda xatolik yuz berdi'))
+      }
     }
   }
 
@@ -139,7 +146,7 @@ export default function TeacherManagement() {
               setSalaryRate('50000')
               setInviteModalOpen(true)
             }}
-            className="flex items-center gap-1.5 rounded-full bg-brand px-3.5 py-2 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-all"
+            className="flex items-center gap-1.5 rounded-full bg-brand px-3.5 py-2 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
           >
             <Plus size={16} />
             <span>{lang === 'ru' ? 'Пригласить' : 'Taklif qilish'}</span>
@@ -153,7 +160,7 @@ export default function TeacherManagement() {
               haptic?.selection()
               setActiveTab('teachers')
             }}
-            className={`flex-1 rounded-xl py-2 text-xs font-bold transition-all ${
+            className={`flex-1 rounded-xl py-2 text-xs font-bold transition-colors ${
               activeTab === 'teachers'
                 ? 'bg-surface text-brand shadow-sm'
                 : 'text-on-surface-variant hover:text-on-surface'
@@ -166,7 +173,7 @@ export default function TeacherManagement() {
               haptic?.selection()
               setActiveTab('payroll')
             }}
-            className={`flex-1 rounded-xl py-2 text-xs font-bold transition-all ${
+            className={`flex-1 rounded-xl py-2 text-xs font-bold transition-colors ${
               activeTab === 'payroll'
                 ? 'bg-surface text-brand shadow-sm'
                 : 'text-on-surface-variant hover:text-on-surface'
@@ -180,7 +187,9 @@ export default function TeacherManagement() {
       <main className="space-y-4 px-5 pt-4">
         {activeTab === 'teachers' ? (
           /* TAB 1: TEACHERS LIST */
-          loadingTeachers ? (
+          teachersError && !teachersData ? (
+            <QueryErrorState error={teachersErr} onRetry={refetchTeachers} retrying={fetchingTeachers} />
+          ) : loadingTeachers ? (
             <div className="py-12 text-center text-on-surface-variant text-sm animate-pulse">
               {lang === 'ru' ? 'Загрузка списка учителей...' : 'O\'qituvchilar ro\'yxati yuklanmoqda...'}
             </div>
@@ -220,7 +229,7 @@ export default function TeacherManagement() {
                         setSalaryType(teacher.salary_type || 'fixed')
                         setSalaryRate(String(teacher.salary_rate || '50000'))
                       }}
-                      className="rounded-xl border border-outline-variant/60 p-2 text-on-surface-variant hover:bg-surface-container active:scale-95 transition-all"
+                      className="rounded-xl border border-outline-variant/60 p-2 text-on-surface-variant hover:bg-surface-container active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
                     >
                       <Settings2 size={16} />
                     </button>
@@ -280,7 +289,9 @@ export default function TeacherManagement() {
               </div>
             </div>
 
-            {loadingPayroll ? (
+            {payrollError && !payrollData ? (
+              <QueryErrorState error={payrollErr} onRetry={refetchPayroll} retrying={fetchingPayroll} />
+            ) : loadingPayroll ? (
               <div className="py-12 text-center text-on-surface-variant text-sm animate-pulse">
                 {lang === 'ru' ? 'Расчет зарплат...' : 'Maoshlar hisoblanmoqda...'}
               </div>
@@ -336,7 +347,7 @@ export default function TeacherManagement() {
                         {!isPaid && (
                           <button
                             onClick={() => handleMarkPaid(item)}
-                            className="flex items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm active:scale-95 transition-all"
+                            className="flex items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
                           >
                             <CheckCircle2 size={16} />
                             <span>{lang === 'ru' ? 'Отметить выплату' : 'To\'landi deb belgilash'}</span>
@@ -367,7 +378,7 @@ export default function TeacherManagement() {
               <button
                 type="button"
                 onClick={() => setSalaryType('fixed')}
-                className={`rounded-xl border p-2.5 text-xs font-bold transition-all ${
+                className={`rounded-xl border p-2.5 text-xs font-bold transition-colors ${
                   salaryType === 'fixed'
                     ? 'border-brand bg-brand/10 text-brand'
                     : 'border-outline-variant/60 text-on-surface-variant'
@@ -378,7 +389,7 @@ export default function TeacherManagement() {
               <button
                 type="button"
                 onClick={() => setSalaryType('percent')}
-                className={`rounded-xl border p-2.5 text-xs font-bold transition-all ${
+                className={`rounded-xl border p-2.5 text-xs font-bold transition-colors ${
                   salaryType === 'percent'
                     ? 'border-brand bg-brand/10 text-brand'
                     : 'border-outline-variant/60 text-on-surface-variant'
@@ -414,7 +425,7 @@ export default function TeacherManagement() {
               </div>
               <button
                 onClick={handleCopyLink}
-                className="w-full flex items-center justify-center gap-2 rounded-xl bg-brand py-3 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-all"
+                className="w-full flex items-center justify-center gap-2 rounded-xl bg-brand py-3 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
               >
                 {copied ? <Check size={16} /> : <Copy size={16} />}
                 <span>{copied ? (lang === 'ru' ? 'Скопировано!' : 'Nusxalandi!') : (lang === 'ru' ? 'Скопировать ссылку' : 'Havolani nusxalash')}</span>
@@ -423,7 +434,7 @@ export default function TeacherManagement() {
           ) : (
             <button
               onClick={handleCreateInvite}
-              className="w-full rounded-2xl bg-brand py-3.5 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-all"
+              className="w-full rounded-2xl bg-brand py-3.5 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
             >
               {lang === 'ru' ? 'Сгенерировать ссылку' : 'Taklif havolasini yaratish'}
             </button>
@@ -446,7 +457,7 @@ export default function TeacherManagement() {
               <button
                 type="button"
                 onClick={() => setSalaryType('fixed')}
-                className={`rounded-xl border p-2.5 text-xs font-bold transition-all ${
+                className={`rounded-xl border p-2.5 text-xs font-bold transition-colors ${
                   salaryType === 'fixed'
                     ? 'border-brand bg-brand/10 text-brand'
                     : 'border-outline-variant/60 text-on-surface-variant'
@@ -457,7 +468,7 @@ export default function TeacherManagement() {
               <button
                 type="button"
                 onClick={() => setSalaryType('percent')}
-                className={`rounded-xl border p-2.5 text-xs font-bold transition-all ${
+                className={`rounded-xl border p-2.5 text-xs font-bold transition-colors ${
                   salaryType === 'percent'
                     ? 'border-brand bg-brand/10 text-brand'
                     : 'border-outline-variant/60 text-on-surface-variant'
@@ -484,7 +495,7 @@ export default function TeacherManagement() {
 
           <button
             onClick={handleSaveTeacherRate}
-            className="w-full rounded-2xl bg-brand py-3.5 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-all"
+            className="w-full rounded-2xl bg-brand py-3.5 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
           >
             {lang === 'ru' ? 'Сохранить изменения' : 'O\'zgarishlarni saqlash'}
           </button>

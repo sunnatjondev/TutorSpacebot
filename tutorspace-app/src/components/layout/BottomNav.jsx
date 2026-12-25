@@ -18,7 +18,7 @@ const adminPaths = [
   { icon: GraduationCap, path: '/admin/teachers', key: 'nav.teachers' },
   { icon: Building2, path: '/admin/rooms', key: 'nav.rooms' },
   { icon: Wallet, path: '/admin/finance', key: 'nav.finance' },
-  { icon: Settings, path: '/teacher/settings', key: 'nav.settings' },
+  { icon: Settings, path: '/admin/settings', key: 'nav.settings' },
 ]
 
 const teacherPaths = [
@@ -53,24 +53,23 @@ export function BottomNav({ role = 'teacher' }) {
   else if (role === 'parent') tabs = parentPaths
   else if (role === 'student') tabs = studentPaths
 
-
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false)
 
   useEffect(() => {
     const handleResize = () => {
       if (tg && tg.viewportStableHeight > 0) {
-        setIsKeyboardOpen(tg.viewportStableHeight - tg.viewportHeight > 50)
+        setIsKeyboardOpen(tg.viewportStableHeight - tg.viewportHeight > 80)
       } else {
-        setIsKeyboardOpen(window.innerHeight < window.outerHeight * 0.75)
+        setIsKeyboardOpen(window.innerHeight < window.outerHeight * 0.72)
       }
     }
-    if (tg) tg.onEvent('viewportChanged', handleResize)
+    if (tg) tg.onEvent?.('viewportChanged', handleResize)
     window.visualViewport?.addEventListener('resize', handleResize)
     window.addEventListener('resize', handleResize)
     handleResize()
 
     return () => {
-      if (tg) tg.offEvent('viewportChanged', handleResize)
+      if (tg) tg.offEvent?.('viewportChanged', handleResize)
       window.visualViewport?.removeEventListener('resize', handleResize)
       window.removeEventListener('resize', handleResize)
     }
@@ -79,7 +78,7 @@ export function BottomNav({ role = 'teacher' }) {
   if (isKeyboardOpen) return null
 
   return (
-    <nav className="m3-bottom-nav">
+    <nav className="m3-bottom-nav" aria-label="Main navigation">
       {tabs.map((tab) => {
         const Icon = tab.icon
         const isActive = location.pathname.startsWith(tab.path)
@@ -87,19 +86,24 @@ export function BottomNav({ role = 'teacher' }) {
         return (
           <button
             key={tab.path}
+            type="button"
+            aria-current={isActive ? 'page' : undefined}
             className={`m3-nav-item ${isActive ? 'active' : ''}`}
             onClick={() => {
-              haptic?.selection()
-              navigate(tab.path)
+              if (!isActive) {
+                haptic?.selection()
+                navigate(tab.path)
+              }
             }}
           >
-            <div className="m3-nav-indicator" />
+            <div className="m3-nav-indicator" aria-hidden="true" />
             <Icon
-              size={24}
-              strokeWidth={isActive ? 2.5 : 2}
-              className="z-10 transition-transform active:scale-90"
+              size={22}
+              strokeWidth={isActive ? 2.4 : 1.9}
+              className="relative z-10"
+              aria-hidden="true"
             />
-            <span className={`text-[10px] font-medium tracking-wide z-10 ${isActive ? 'text-on-secondary-container' : 'text-on-surface-variant'}`}>
+            <span className="relative z-10 text-[10px] leading-tight font-semibold truncate max-w-full px-0.5">
               {t(tab.key)}
             </span>
           </button>

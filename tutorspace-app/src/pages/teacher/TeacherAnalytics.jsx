@@ -1,17 +1,19 @@
 import React from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 import { useTelegram, useTelegramBackButton } from '../../hooks/useTelegram'
 import { useTeacherAnalytics } from '../../hooks/api/useTeacher'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
-import { ArrowLeft, TrendingUp, Users, CalendarDays, AlertTriangle, Lock, CheckCircle2, Sparkles } from 'lucide-react'
+import { TrendingUp, Users, CalendarDays, AlertTriangle, CheckCircle2, Sparkles } from 'lucide-react'
 
 export default function TeacherAnalytics() {
-  const { user, haptic } = useTelegram()
+  const { user } = useTelegram()
   const { lang } = useI18n()
   const navigate = useNavigate()
+  const location = useLocation()
+  const isAdmin = location.pathname.startsWith('/admin')
   
-  useTelegramBackButton(() => navigate('/teacher/home'))
+  useTelegramBackButton(() => navigate(isAdmin ? '/admin/home' : '/teacher/home'))
 
   const { data: analytics, isLoading, error, refetch } = useTeacherAnalytics(user?.id)
 
@@ -44,7 +46,7 @@ export default function TeacherAnalytics() {
     )
   }
 
-  const { isCenter, revenueData = [], studentData = [], attendanceByDay = {}, topDebtors = [] } = analytics
+  const { revenueData = [], studentData = [], attendanceByDay = {}, topDebtors = [] } = analytics
 
   const monthNamesRu = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек']
   const monthNamesUz = ['Yan', 'Fev', 'Mar', 'Apr', 'May', 'Iyun', 'Iyul', 'Avg', 'Sen', 'Okt', 'Noy', 'Dek']
@@ -67,17 +69,6 @@ export default function TeacherAnalytics() {
         <h1 className="text-2xl font-bold text-on-surface">
           {lang === 'ru' ? 'Аналитика' : "Analitika"}
         </h1>
-        {!isCenter && (
-          <button
-            onClick={() => {
-              haptic?.selection()
-              navigate('/teacher/subscription')
-            }}
-            className="px-3.5 py-1.5 rounded-full bg-surface-variant/40 text-on-surface-variant text-xs font-semibold border border-outline-variant/20 active:scale-95 transition-all flex items-center gap-1 hover:bg-surface-variant/60"
-          >
-            {lang === 'ru' ? 'Тариф Solo' : 'Solo ta\'rif'}
-          </button>
-        )}
       </div>
 
       <div className="p-4 space-y-6">
@@ -109,7 +100,7 @@ export default function TeacherAnalytics() {
                     {/* Expected (Background Bar) */}
                     {hasExpected && (
                       <div 
-                        className="absolute bottom-0 w-full max-w-[24px] bg-[#E2DCE7] dark:bg-[#36343B] rounded-full transition-all duration-300"
+                        className="absolute bottom-0 w-full max-w-[24px] bg-[#E2DCE7] dark:bg-[#36343B] rounded-full transition-[height] duration-300"
                         style={{ height: `${expectedHeight}%` }}
                       />
                     )}
@@ -117,7 +108,7 @@ export default function TeacherAnalytics() {
                     {/* Earned (Foreground Bar) */}
                     {hasEarned ? (
                       <div 
-                        className={`absolute bottom-0 w-full max-w-[24px] ${earnedBarClass} rounded-full transition-all duration-300`}
+                        className={`absolute bottom-0 w-full max-w-[24px] ${earnedBarClass} rounded-full transition-[height] duration-300`}
                         style={{ height: `${earnedHeight}%` }}
                       />
                     ) : (
@@ -189,35 +180,8 @@ export default function TeacherAnalytics() {
           )}
         </div>
 
-        {/* Center Plan Features (Locked for Solo) */}
-        {!isCenter ? (
-          <div className="m3-card text-center relative overflow-hidden">
-            <div className="absolute inset-0 bg-gradient-to-b from-transparent to-surface-container z-0" />
-            <div className="relative z-10 flex flex-col items-center">
-              <Lock className="w-10 h-10 text-on-surface-variant mb-3 opacity-50" />
-              <h3 className="text-lg font-bold text-on-surface mb-2">
-                {lang === 'ru' ? 'Доступно в тарифе Center' : "Center ta'rifida mavjud"}
-              </h3>
-              <p className="text-sm text-on-surface-variant mb-4">
-                {lang === 'ru' 
-                  ? 'Прирост учеников и тепловая карта посещаемости за 6 месяцев.' 
-                  : '6 oylik o\'quvchilar o\'sishi va davomat xaritasi.'}
-              </p>
-              <button 
-                onClick={() => {
-                  haptic?.selection()
-                  navigate('/teacher/subscription')
-                }}
-                className="bg-primary text-on-primary px-6 py-3 rounded-xl font-bold active:scale-95 transition-transform shadow-m3-elevation-1"
-              >
-                {lang === 'ru' ? 'Улучшить тариф' : "Ta'rifni yangilash"}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <>
-            {/* Student Dynamics (Smooth Area Wave Chart) */}
-            <div className="m3-card">
+        {/* Student Dynamics (Smooth Area Wave Chart) */}
+        <div className="m3-card">
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2">
                   <Users className="w-5 h-5 text-brand" />
@@ -389,7 +353,7 @@ export default function TeacherAnalytics() {
                       <span className="text-[10px] text-on-surface-variant font-medium">
                         {daysOfWeek[day]}
                       </span>
-                      <div className={`w-full aspect-square rounded-2xl flex items-center justify-center ${bgClass} transition-all`}>
+                      <div className={`w-full aspect-square rounded-2xl flex items-center justify-center ${bgClass} transition-colors`}>
                         <span className={`text-[10px] font-bold ${textClass}`}>
                           {stats?.total > 0 ? `${Math.round(percent)}%` : '-'}
                         </span>
@@ -399,8 +363,6 @@ export default function TeacherAnalytics() {
                 })}
               </div>
             </div>
-          </>
-        )}
       </div>
     </div>
   )

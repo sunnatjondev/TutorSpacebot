@@ -56,6 +56,12 @@ export default function RouteGuard({ role, children }) {
       } catch (error) {
         console.warn('[RouteGuard] role check failed:', error)
 
+        if (error?.status === 401 || error?.name === 'AuthError') {
+          localStorage.removeItem(LS_ROLE_KEY)
+          localStorage.removeItem(LS_TG_ID_KEY)
+          return
+        }
+
         // Fallback to localStorage if backend is not available
         if (!isBackendConfigured) {
           const savedRole = localStorage.getItem(LS_ROLE_KEY)

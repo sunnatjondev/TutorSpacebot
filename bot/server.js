@@ -2,7 +2,7 @@ import { createServer } from 'http'
 import { config } from './config.js'
 import { verifyTelegramInitData } from './auth.js'
 import { checkRateLimit } from './rateLimiter.js'
-import { validate } from './validation.js'
+import { validate, validationSchemas } from './validation.js'
 import * as authService from './services/authService.js'
 import * as groupService from './services/groupService.js'
 import * as sessionService from './services/sessionService.js'
@@ -14,78 +14,12 @@ import * as exportService from './services/exportService.js'
 
 import * as adminService from './services/adminService.js'
 
-// Validation schemas per route
-const validationSchemas = {
-  '/api/auth/session': {},
-  '/api/auth/role': { role: { required: true, type: 'string', enum: ['admin', 'teacher', 'student', 'parent'] } },
-  '/api/auth/invite/join': { inviteToken: { required: true, type: 'string' } },
-  '/api/auth/teacher-invite/join': { token: { required: true, type: 'string' } },
-
-  '/api/admin/dashboard': { month: { type: 'number' }, year: { type: 'number' } },
-  '/api/admin/teachers': {},
-  '/api/admin/teachers/update': { teacherId: { required: true, type: 'uuid' }, salary_type: { type: 'string' }, salary_rate: { type: 'number' } },
-  '/api/admin/teachers/invite': { salary_type: { type: 'string' }, salary_rate: { type: 'number' } },
-  '/api/admin/rooms': {},
-  '/api/admin/rooms/create': { name: { required: true, type: 'string' }, capacity: { type: 'number' }, color: { type: 'string' } },
-  '/api/admin/rooms/delete': { roomId: { required: true, type: 'uuid' } },
-  '/api/admin/payroll': { month: { type: 'number' }, year: { type: 'number' } },
-  '/api/admin/payroll/mark-paid': { teacherId: { required: true, type: 'uuid' }, month: { required: true, type: 'number' }, year: { required: true, type: 'number' }, amount: { type: 'number' } },
-
-  '/api/teacher/dashboard': { month: { type: 'number' }, year: { type: 'number' } },
-  '/api/teacher/groups': {},
-  '/api/teacher/payments': { filter: { type: 'string', enum: ['all', 'paid', 'unpaid'] } },
-  '/api/teacher/schedule': { weekStart: { type: 'number' }, all: { type: 'boolean' } },
-  '/api/teacher/remind-debtors': {},
-  '/api/teacher/remind-student': { paymentId: { required: true, type: 'uuid' } },
-  '/api/teacher/analytics': {},
-  '/api/teacher/export': { type: { type: 'string', enum: ['payments', 'students'] } },
-  '/api/teacher/my-salary': { month: { type: 'number' }, year: { type: 'number' } },
-
-  '/api/groups/create': { name: { required: true, type: 'string' }, subject: { type: 'string' } },
-  '/api/groups/delete': { groupId: { required: true, type: 'uuid' } },
-  '/api/groups/update': { groupId: { required: true, type: 'uuid' }, name: { type: 'string' }, subject: { type: 'string' }, color: { type: 'string' }, telegram_group_link: { type: 'string' }, billing_day: { type: 'number' }, price_per_month: { type: 'number' }, schedule_template: { type: 'array' } },
-  '/api/groups/detail': { groupId: { required: true, type: 'uuid' } },
-  '/api/groups/homework': { groupId: { required: true, type: 'uuid' } },
-  '/api/groups/homework/create': { groupId: { required: true, type: 'uuid' }, title: { required: true, type: 'string' }, dueDate: { type: 'string' }, description: { type: 'string' } },
-  '/api/groups/homework/delete': { homeworkId: { required: true, type: 'uuid' } },
-  '/api/groups/attendance': { sessionId: { required: true, type: 'uuid' }, studentId: { required: true, type: 'uuid' }, present: { required: true, type: 'boolean' } },
-  '/api/groups/day-attendance': { groupId: { required: true, type: 'uuid' }, date: { type: 'string' }, startDate: { type: 'string' }, endDate: { type: 'string' } },
-  '/api/groups/monthly-stats': { groupId: { required: true, type: 'uuid' } },
-
-  '/api/students/create': { name: { required: true, type: 'string' }, contact: { type: 'string' }, groupIds: { required: true, type: 'array' }, monthlyRate: { type: 'number' } },
-  '/api/students/remove': { groupId: { required: true, type: 'uuid' }, studentId: { required: true, type: 'uuid' } },
-  '/api/students/rate': { groupId: { required: true, type: 'uuid' }, studentId: { required: true, type: 'uuid' }, amount: { required: true, type: 'number' } },
-
-  '/api/sessions/create': { groupId: { required: true, type: 'uuid' }, scheduledAt: { required: true, type: 'string' }, durationMin: { type: 'number' } },
-  '/api/sessions/update': { sessionId: { required: true, type: 'uuid' }, status: { type: 'string', enum: ['upcoming', 'ongoing', 'done', 'cancelled'] }, notes: { type: 'string' } },
-  '/api/sessions/delete': { sessionId: { required: true, type: 'uuid' } },
-
-  '/api/payments/mark-paid': { paymentId: { required: true, type: 'uuid' }, method: { type: 'string', enum: ['cash', 'card', 'transfer'] }, note: { type: 'string' } },
-  '/api/payments/create': { studentId: { required: true, type: 'uuid' }, groupId: { required: true, type: 'uuid' }, teacherId: { required: true, type: 'uuid' }, amount: { required: true, type: 'number' }, month: { required: true, type: 'number' }, year: { type: 'number' } },
-
-  '/api/student/dashboard': { studentId: { type: 'uuid' } },
-  '/api/student/groups': { studentId: { type: 'uuid' } },
-  '/api/student/payments': { studentId: { type: 'uuid' } },
-  '/api/student/schedule': { weekStart: { type: 'number' }, studentId: { type: 'uuid' }, all: { type: 'boolean' } },
-  '/api/student/homework': { studentId: { type: 'uuid' } },
-  '/api/student/homework/done': { submissionId: { required: true, type: 'uuid' }, done: { required: true, type: 'boolean' } },
-
-  '/api/parent/children': {},
-  '/api/parent/invites/create': { studentId: { type: 'uuid' } },
-
-  '/api/billing/create-order': { planId: { required: true, type: 'string', enum: ['solo', 'center'] } },
-  '/api/billing/status': {},
-  '/api/billing/auto-renew': { autoRenew: { required: true, type: 'boolean' } },
-
-  '/api/user/settings': { lesson_reminders_enabled: { type: 'boolean' }, payment_alerts_enabled: { type: 'boolean' } },
-  '/api/user/delete': {},
-}
-
 const apiRoutes = {
   '/api/auth/session': authService.handleAuthSession,
   '/api/auth/role': authService.handleAuthRole,
   '/api/auth/invite/join': authService.handleInviteJoin,
   '/api/auth/teacher-invite/join': authService.handleTeacherInviteJoin,
+  '/api/auth/student-claim/join': authService.handleStudentClaimJoin,
 
   '/api/admin/dashboard': adminService.handleAdminDashboard,
   '/api/admin/teachers': adminService.handleAdminTeachers,
@@ -100,6 +34,7 @@ const apiRoutes = {
   '/api/teacher/dashboard': teacherService.handleTeacherDashboard,
   '/api/teacher/groups': teacherService.handleTeacherGroups,
   '/api/teacher/payments': teacherService.handleTeacherPayments,
+  '/api/teacher/payments/generate': teacherService.handleTeacherGenerateMonthlyPayments,
   '/api/teacher/schedule': teacherService.handleTeacherSchedule,
   '/api/teacher/remind-debtors': teacherService.handleTeacherRemindDebtors,
   '/api/teacher/remind-student': teacherService.handleTeacherRemindStudent,
@@ -141,6 +76,8 @@ const apiRoutes = {
 
 
   '/api/billing/create-order': billingService.handleBillingCreateOrder,
+  '/api/billing/submit-payment': billingService.handleBillingSubmitPayment,
+  '/api/billing/cancel-order': billingService.handleBillingCancelOrder,
   '/api/billing/status': billingService.handleBillingStatus,
   '/api/billing/auto-renew': billingService.handleToggleAutoRenew,
 
@@ -234,18 +171,18 @@ export function startApiServer() {
         return
       }
 
-      // Validate request body against schema
+      // Validate request body against zod schema
       const schema = validationSchemas[url.pathname]
-      if (schema) {
-        validate(body, schema)
-      }
+      const validatedBody = schema ? validate(body, schema) : body
 
-      const result = await handler(telegramUser, body)
+      const result = await handler(telegramUser, validatedBody)
       sendJson(res, 200, result, origin)
     } catch (error) {
       const status = error.status || 400
       console.error(`API ${url.pathname} error:`, error.message)
-      sendJson(res, status, { ok: false, error: error.message }, origin)
+      const payload = { ok: false, error: error.message }
+      if (error.code) payload.code = error.code
+      sendJson(res, status, payload, origin)
     }
   })
 

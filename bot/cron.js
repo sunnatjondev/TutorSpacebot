@@ -167,7 +167,7 @@ export function startCronJobs(bot, supabase) {
         .from('payments')
         .select(`
           id, amount, status,
-          group:groups(name),
+          group:groups(name, center_id),
           student:users!payments_student_id_fkey(id, telegram_id, language, payment_alerts_enabled, first_name, last_name)
         `)
         .eq('period_month', month)
@@ -204,10 +204,14 @@ export function startCronJobs(bot, supabase) {
 
         // 2. Send to parents
         try {
-          const { data: parents } = await supabase
+          let parentsQuery = supabase
             .from('parent_relations')
             .select('parent:users!parent_id(telegram_id, language)')
             .eq('student_id', student.id)
+          if (payment.group?.center_id) {
+            parentsQuery = parentsQuery.eq('center_id', payment.group.center_id)
+          }
+          const { data: parents } = await parentsQuery
 
           if (parents && parents.length > 0) {
             const studentName = `${student.first_name || ''} ${student.last_name || ''}`.trim() || 'Talaba'
@@ -247,9 +251,11 @@ export function startCronJobs(bot, supabase) {
   }, 60 * 60000) // Check every hour
 
   // ==========================================
-  // 3. SUBSCRIPTION EXPIRATION ALERTS (Disabled for Educational Center mode)
+  // 3. SUBSCRIPTION EXPIRATION ALERTS (Runs every 6 hours)
   // ==========================================
-  // In Center mode, offline contract is used — no SaaS in-app expiry alerts needed.
+  startSafeInterval('Subscription reminder cron', async () => {
+    await runSubscriptionReminder(bot, supabase, claimNotification)
+  }, 6 * 60 * 60000)
 
   // ==========================================
   // 4. AUTO BILLING (Runs hourly; creates monthly payment rows on billing day)

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Building2, GraduationCap, User, ArrowRight } from 'lucide-react'
+import { Building2, GraduationCap, User, Users, ArrowRight } from 'lucide-react'
 import { useTelegram } from '../hooks/useTelegram'
 import { useI18n } from '../i18n/index.jsx'
 import { saveUserRole } from '../hooks/api/auth'
@@ -9,8 +9,9 @@ import { LS_ROLE_KEY, LS_TG_ID_KEY } from '../lib/constants'
 export default function RoleSelection() {
   const navigate = useNavigate()
   const { user, haptic, tg } = useTelegram()
-  const { lang, t } = useI18n()
+  const { lang } = useI18n()
   const [selectedRole, setSelectedRole] = useState('admin')
+  const [centerName, setCenterName] = useState('')
   const [saving, setSaving] = useState(false)
 
   const displayName = user?.first_name || 'User'
@@ -18,24 +19,31 @@ export default function RoleSelection() {
   const roles = [
     {
       id: 'admin',
-      title: lang === 'ru' ? 'Руководитель / Администратор' : 'Markaz rahbari (Admin)',
-      desc: lang === 'ru' ? 'Управление центром, учителями, кассой и кабинетами' : 'Markaz, o\'qituvchilar, kassa va xonalarni boshqarish',
+      title: lang === 'ru' ? 'Учебный центр (Владелец)' : "O'quv markazi (Egasi)",
+      desc: lang === 'ru' ? 'Свой кабинет, учителя, кабинеты, касса и подписка' : "Alohida markaz, o'qituvchilar, xonalar, kassa va obuna",
       icon: Building2,
       targetPath: '/admin/home',
     },
     {
       id: 'teacher',
-      title: lang === 'ru' ? 'Преподаватель' : 'O\'qituvchi',
-      desc: lang === 'ru' ? 'Проведение уроков, журнал посещаемости, моя зарплата' : 'Dars o\'tish, davomat olish va oylik maoshni ko\'rish',
+      title: lang === 'ru' ? 'Репетитор / Преподаватель' : "Repetitor / O'qituvchi",
+      desc: lang === 'ru' ? 'Личные группы, расписание, посещаемость и оплаты' : "Shaxsiy guruhlar, jadval, davomat va to'lovlar",
       icon: GraduationCap,
       targetPath: '/teacher/home',
     },
     {
       id: 'student',
-      title: lang === 'ru' ? 'Ученик' : 'O\'quvchi',
-      desc: lang === 'ru' ? 'Мое расписание, домашние задания и баланс' : 'Mening dars jadvalim, vazifalar va to\'lovlarim',
+      title: lang === 'ru' ? 'Ученик' : "O'quvchi",
+      desc: lang === 'ru' ? 'Мое расписание, домашние задания и баланс' : "Mening dars jadvalim, vazifalar va to'lovlarim",
       icon: User,
       targetPath: '/student/home',
+    },
+    {
+      id: 'parent',
+      title: lang === 'ru' ? 'Родитель' : 'Ota-ona',
+      desc: lang === 'ru' ? 'Посещаемость, задания и оплаты ребенка' : "Farzandingiz davomati, vazifalari va to'lovlari",
+      icon: Users,
+      targetPath: '/parent/home',
     },
   ]
 
@@ -44,10 +52,11 @@ export default function RoleSelection() {
     setSaving(true)
 
     let finalRole = selectedRole
+    const needsCenter = selectedRole === 'admin' || selectedRole === 'teacher'
 
     if (user?.id) {
       try {
-        const savedUser = await saveUserRole(user, selectedRole)
+        const savedUser = await saveUserRole(user, selectedRole, needsCenter ? centerName.trim() : undefined)
         finalRole = savedUser?.role || selectedRole
       } catch (error) {
         console.warn('[Auth] Supabase role save:', error)
@@ -100,7 +109,7 @@ export default function RoleSelection() {
                   haptic?.selection()
                   setSelectedRole(r.id)
                 }}
-                className={`cursor-pointer rounded-3xl border p-4.5 transition-all flex items-start gap-3.5 ${
+                className={`cursor-pointer rounded-3xl border p-4.5 transition-colors flex items-start gap-3.5 ${
                   isSelected
                     ? 'border-brand bg-brand/10 shadow-sm'
                     : 'border-outline-variant/40 bg-surface-container-low hover:border-outline-variant'
@@ -121,6 +130,29 @@ export default function RoleSelection() {
             )
           })}
         </div>
+
+        {(selectedRole === 'admin' || selectedRole === 'teacher') && (
+          <div className="mt-5">
+            <label className="mb-1.5 block text-xs font-bold text-on-surface-variant">
+              {selectedRole === 'admin'
+                ? (lang === 'ru' ? 'Название учебного центра' : "O'quv markazingiz nomi")
+                : (lang === 'ru' ? 'Название рабочего пространства (необязательно)' : 'Ish joyingiz nomi (ixtiyoriy)')}
+            </label>
+            <input
+              className="m3-input"
+              value={centerName}
+              onChange={(e) => setCenterName(e.target.value)}
+              placeholder={selectedRole === 'admin'
+                ? (lang === 'ru' ? 'Например: Smart Academy' : 'Masalan: Smart Academy')
+                : (lang === 'ru' ? `Например: ${displayName} Tutor` : `Masalan: ${displayName} Tutor`)}
+            />
+            <p className="mt-1.5 text-[11px] text-on-surface-variant">
+              {lang === 'ru'
+                ? '14 дней бесплатного пробного периода. Данные полностью изолированы от других центров.'
+                : "14 kun bepul sinov davri. Ma'lumotlaringiz boshqa markazlardan to'liq ajratiladi."}
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Continue button */}
@@ -128,7 +160,7 @@ export default function RoleSelection() {
         <button
           onClick={handleContinue}
           disabled={saving}
-          className="m3-btn-filled w-full py-4 rounded-full flex items-center justify-center gap-2 active:scale-95 transition-all shadow-md"
+          className="m3-btn-filled w-full py-4 rounded-full flex items-center justify-center gap-2 active:scale-95 transition-transform shadow-md"
         >
           <span>{saving ? (lang === 'ru' ? 'Загрузка...' : 'Yuklanmoqda...') : (lang === 'ru' ? 'Продолжить' : 'Davom etish')}</span>
           {!saving && <ArrowRight size={18} />}

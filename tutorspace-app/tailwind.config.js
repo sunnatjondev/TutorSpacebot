@@ -8,8 +8,8 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['Outfit', 'sans-serif'],
-        serif: ['"Playfair Display"', 'serif'],
+        sans: ['Onest', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+        serif: ['Onest', 'system-ui', '-apple-system', 'sans-serif'],
       },
       colors: {
         primary: 'var(--primary)',
@@ -28,8 +28,15 @@ export default {
         'on-error': 'var(--on-error)',
         'error-container': 'var(--error-container)',
         'on-error-container': 'var(--on-error-container)',
-        
-        // Surfaces
+        success: 'var(--success)',
+        'on-success': 'var(--on-success)',
+        'success-container': 'var(--success-container)',
+        'on-success-container': 'var(--on-success-container)',
+        warning: 'var(--warning)',
+        'on-warning': 'var(--on-warning)',
+        'warning-container': 'var(--warning-container)',
+        'on-warning-container': 'var(--on-warning-container)',
+
         background: 'var(--background)',
         'on-background': 'var(--on-background)',
         surface: 'var(--surface)',
@@ -38,96 +45,126 @@ export default {
         'on-surface-variant': 'var(--on-surface-variant)',
         outline: 'var(--outline)',
         'outline-variant': 'var(--outline-variant)',
-        
-        // Surface Containers
+
+        // Surface container ladder (aliases cover both short and M3-full names)
         'surface-lowest': 'var(--surface-lowest)',
         'surface-low': 'var(--surface-low)',
         'surface-container': 'var(--surface-container)',
+        'surface-container-lowest': 'var(--surface-lowest)',
+        'surface-container-low': 'var(--surface-low)',
+        'surface-container-high': 'var(--surface-high)',
+        'surface-container-highest': 'var(--surface-highest)',
         'surface-high': 'var(--surface-high)',
         'surface-highest': 'var(--surface-highest)',
-        
-        // Legacy compatibility mappings
+
+        // Semantic compatibility mappings (all strictly token-backed)
         brand: 'var(--primary)',
+        'on-brand': 'var(--on-primary)',
         'brand-dim': 'var(--primary-container)',
-        'paid-green': 'var(--paid-green)',
-        'paid-green-bg': 'var(--paid-green-bg)',
-        'debt-red': 'var(--debt-red)',
-        'debt-red-bg': 'var(--debt-red-bg)',
-        'partial-orange': 'var(--partial-orange)',
-        'partial-orange-bg': 'var(--partial-orange-bg)',
+        'paid-green': 'var(--success)',
+        'paid-green-bg': 'var(--success-container)',
+        'debt-red': 'var(--error)',
+        'debt-red-bg': 'var(--error-container)',
+        'partial-orange': 'var(--warning)',
+        'partial-orange-bg': 'var(--warning-container)',
       },
       borderRadius: {
-        'sm': '0.5rem',
-        DEFAULT: '1rem',
-        'md': '1.5rem',
-        'lg': '2rem',
-        'xl': '2.5rem',
-        '2xl': '3rem',
-        '3xl': '4rem',
-        'full': '9999px',
-        // M3 Extra Large Squircles
-        'card': '2rem', // 32px
-        'modal': '2.5rem', // 40px
+        xs: 'var(--shape-xs)',
+        sm: 'var(--shape-sm)',
+        DEFAULT: 'var(--shape-md)',
+        md: 'var(--shape-md)',
+        lg: 'var(--shape-lg)',
+        xl: 'var(--shape-xl)',
+        '2xl': 'var(--shape-xl)',
+        '3xl': 'var(--shape-2xl)',
+        card: 'var(--shape-card)',
+        'card-lg': 'var(--shape-card-lg)',
+        'group-outer': 'var(--shape-group-outer)',
+        'group-inner': 'var(--shape-group-inner)',
+        modal: 'var(--shape-sheet)',
+        sheet: 'var(--shape-sheet)',
+        full: '9999px',
       },
       spacing: {
-        'safe': '16px',
-        'gutter': '12px',
+        safe: '16px',
+        gutter: '12px',
+        'page-x': 'var(--page-padding-x)',
+        'page-bottom': 'var(--page-padding-bottom)',
       },
-      backgroundImage: {
-        'primary-gradient': 'linear-gradient(135deg, var(--primary) 0%, var(--tertiary) 100%)',
-        'card-gradient': 'linear-gradient(180deg, rgba(43, 41, 48, 0.4) 0%, rgba(33, 31, 38, 0.4) 100%)',
-        'scrim': 'linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.8) 100%)',
+      minHeight: {
+        touch: '48px',
+      },
+      minWidth: {
+        touch: '48px',
+      },
+      transitionDuration: {
+        press: '130ms',
+        expressive: '280ms',
+        sheet: '320ms',
+      },
+      transitionTimingFunction: {
+        spring: 'var(--motion-spring)',
+        'spring-snappy': 'var(--motion-spring-snappy)',
+        standard: 'var(--motion-standard)',
+      },
+      fontSize: {
+        'm3-label-sm': ['11px', { lineHeight: '16px', letterSpacing: '0.03em', fontWeight: '600' }],
+        'm3-label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.02em', fontWeight: '600' }],
+        'm3-label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.01em', fontWeight: '600' }],
+        'm3-body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.01em' }],
+        'm3-body-md': ['14px', { lineHeight: '20px', letterSpacing: '0em' }],
+        'm3-body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0em' }],
+        'm3-title-sm': ['14px', { lineHeight: '20px', fontWeight: '600' }],
+        'm3-title-md': ['16px', { lineHeight: '24px', fontWeight: '600' }],
+        'm3-title-lg': ['20px', { lineHeight: '26px', fontWeight: '700', letterSpacing: '-0.01em' }],
+        'm3-headline-sm': ['24px', { lineHeight: '30px', fontWeight: '700', letterSpacing: '-0.02em' }],
+        'm3-headline-md': ['28px', { lineHeight: '34px', fontWeight: '800', letterSpacing: '-0.025em' }],
+        'm3-display-fin': ['32px', { lineHeight: '38px', fontWeight: '800', letterSpacing: '-0.03em' }],
       },
       boxShadow: {
-        'm3-elevation-1': '0px 1px 2px 0px rgba(0, 0, 0, 0.3), 0px 1px 3px 1px rgba(0, 0, 0, 0.15)',
-        'm3-elevation-2': '0px 1px 2px 0px rgba(0, 0, 0, 0.3), 0px 2px 6px 2px rgba(0, 0, 0, 0.15)',
-        'm3-elevation-3': '0px 1px 3px 0px rgba(0, 0, 0, 0.3), 0px 4px 8px 3px rgba(0, 0, 0, 0.15)',
-        'glow-primary': '0 0 24px rgba(208, 188, 255, 0.2)',
+        'm3-elevation-1': 'var(--elev-1)',
+        'm3-elevation-2': 'var(--elev-2)',
+        'm3-elevation-3': 'var(--elev-3)',
+        'glow-primary': 'var(--elev-2)',
+        'glow-sm': 'var(--elev-1)',
       },
       animation: {
-        'fade-in': 'fadeIn 0.3s ease-out',
-        'slide-up': 'slideUp 0.4s cubic-bezier(0.34, 1.56, 0.64, 1)',
-        'slide-down': 'slideDown 0.3s ease-out',
-        'scale-in': 'scaleIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1)',
-        'pulse-glow': 'pulseGlow 2s ease-in-out infinite',
-        'spin-slow': 'spin 3s linear infinite',
-        'bounce-sm': 'bounceSm 0.5s cubic-bezier(0.34, 1.56, 0.64, 1)',
-        'orb-pulse': 'orbPulse 3s ease-in-out infinite',
-        'border-pulse': 'borderPulse 2s ease-in-out infinite',
+        'fade-in': 'fadeIn 220ms var(--motion-standard) both',
+        'slide-up': 'sheetUp 320ms var(--motion-spring) both',
+        'slide-down': 'slideDown 260ms var(--motion-standard) both',
+        'scale-in': 'scaleIn 280ms var(--motion-spring) both',
+        'fab-item': 'fabItemIn 260ms var(--motion-spring) both',
+        'toast-in': 'toastIn 280ms var(--motion-spring) both',
+        'pulse-soft': 'pulseSoft 1.8s ease-in-out infinite',
       },
       keyframes: {
         fadeIn: {
           '0%': { opacity: '0' },
           '100%': { opacity: '1' },
         },
-        slideUp: {
-          '0%': { transform: 'translateY(30px)', opacity: '0' },
-          '100%': { transform: 'translateY(0)', opacity: '1' },
+        sheetUp: {
+          '0%': { transform: 'translate3d(0, 32px, 0)', opacity: '0' },
+          '100%': { transform: 'translate3d(0, 0, 0)', opacity: '1' },
         },
         slideDown: {
-          '0%': { transform: 'translateY(-20px)', opacity: '0' },
-          '100%': { transform: 'translateY(0)', opacity: '1' },
+          '0%': { transform: 'translate3d(0, -12px, 0)', opacity: '0' },
+          '100%': { transform: 'translate3d(0, 0, 0)', opacity: '1' },
         },
         scaleIn: {
-          '0%': { transform: 'scale(0.85)', opacity: '0' },
+          '0%': { transform: 'scale(0.94)', opacity: '0' },
           '100%': { transform: 'scale(1)', opacity: '1' },
         },
-        pulseGlow: {
-          '0%, 100%': { boxShadow: '0 0 15px rgba(108,99,255,0.3)' },
-          '50%': { boxShadow: '0 0 30px rgba(108,99,255,0.6)' },
+        fabItemIn: {
+          '0%': { transform: 'translate3d(0, 12px, 0) scale(0.9)', opacity: '0' },
+          '100%': { transform: 'translate3d(0, 0, 0) scale(1)', opacity: '1' },
         },
-        bounceSm: {
-          '0%': { transform: 'scale(1)' },
-          '50%': { transform: 'scale(1.08)' },
-          '100%': { transform: 'scale(1)' },
+        toastIn: {
+          '0%': { transform: 'translate3d(0, 16px, 0) scale(0.96)', opacity: '0' },
+          '100%': { transform: 'translate3d(0, 0, 0) scale(1)', opacity: '1' },
         },
-        orbPulse: {
-          '0%, 100%': { boxShadow: '0 0 20px rgba(196, 80, 220, 0.4), 0 0 40px rgba(108, 99, 255, 0.2)' },
-          '50%': { boxShadow: '0 0 35px rgba(196, 80, 220, 0.7), 0 0 70px rgba(108, 99, 255, 0.4)' },
-        },
-        borderPulse: {
-          '0%, 100%': { borderColor: 'rgba(74, 222, 128, 0.35)', boxShadow: '0 0 4px rgba(74, 222, 128, 0.15)' },
-          '50%': { borderColor: 'rgba(74, 222, 128, 0.7)', boxShadow: '0 0 12px rgba(74, 222, 128, 0.35)' },
+        pulseSoft: {
+          '0%, 100%': { opacity: '0.55' },
+          '50%': { opacity: '1' },
         },
       },
     },

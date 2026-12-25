@@ -8,6 +8,32 @@ const backendUrl = rawBackendUrl ? rawBackendUrl.replace(/\/+$/, '') : ''
 
 export const isBackendConfigured = Boolean(backendUrl)
 
+export class AuthError extends Error {
+  constructor(message, { code = 'AUTH_EXPIRED', status = 401 } = {}) {
+    super(message)
+    this.name = 'AuthError'
+    this.code = code
+    this.status = status
+  }
+}
+
+const authErrorListeners = new Set()
+
+export function onAuthError(listener) {
+  authErrorListeners.add(listener)
+  return () => authErrorListeners.delete(listener)
+}
+
+function notifyAuthError(error) {
+  authErrorListeners.forEach((listener) => {
+    try {
+      listener(error)
+    } catch (listenerErr) {
+      console.error('[AuthError listener]', listenerErr)
+    }
+  })
+}
+
 export function getTelegramInitData() {
   return window?.Telegram?.WebApp?.initData || ''
 }
@@ -19,7 +45,14 @@ async function requestBackend(path, payload = {}) {
 
   const initData = getTelegramInitData()
   if (!initData) {
-    throw new Error('Telegram initData is unavailable — open via Telegram')
+    const authErr = new AuthError('Telegram initData is unavailable — open via Telegram', {
+      code: 'AUTH_MISSING',
+      status: 401,
+    })
+    if (window?.Telegram?.WebApp) {
+      notifyAuthError(authErr)
+    }
+    throw authErr
   }
 
   let response
@@ -37,11 +70,24 @@ async function requestBackend(path, payload = {}) {
   }
 
   const data = await response.json().catch(() => ({}))
+  if (response.status === 401) {
+    const authErr = new AuthError(data.error || 'Telegram session expired', {
+      code: data.code || 'AUTH_EXPIRED',
+      status: 401,
+    })
+    notifyAuthError(authErr)
+    throw authErr
+  }
   if (response.status === 404) {
-    throw new Error("Backend yangilanmagan. TutorSpacebackend ni deploy qiling va qayta urinib ko'ring.")
+    const notFoundErr = new Error("Backend yangilanmagan. TutorSpacebackend ni deploy qiling va qayta urinib ko'ring.")
+    notFoundErr.status = 404
+    throw notFoundErr
   }
   if (!response.ok || data.ok === false) {
-    throw new Error(data.error || `Backend request failed (${response.status})`)
+    const err = new Error(data.error || `Backend request failed (${response.status})`)
+    err.status = response.status
+    if (data.code) err.code = data.code
+    throw err
   }
 
   return data
@@ -57,12 +103,16 @@ export function fetchTrustedUser() {
   return fetchTrustedSession()
 }
 
-export async function saveTrustedRole(role) {
-  return requestBackend('/api/auth/role', { role })
+export async function saveTrustedRole(role, centerName) {
+  return requestBackend('/api/auth/role', { role, centerName })
 }
 
 export async function joinTrustedInvite(inviteToken) {
   return requestBackend('/api/auth/invite/join', { inviteToken })
+}
+
+export async function joinStudentClaim(claimToken) {
+  return requestBackend('/api/auth/student-claim/join', { claimToken })
 }
 
 // ─── Teacher API ───────────────────────────────────────────
@@ -93,15 +143,23 @@ export function fetchTeacherExport(type = 'payments') {
 
 // ─── Group Management ─────────────────────────────────────
 
-export function createGroup({ name, subject }) {
-  return requestBackend('/api/groups/create', { name, subject })
+export function createGroup({ name, subject, roomId, teacherId, color, billing_day, price_per_month }) {
+  return requestBackend('/api/groups/create', {
+    name,
+    subject,
+    roomId,
+    teacherId,
+    color,
+    billing_day,
+    price_per_month,
+  })
 }
 
 export function deleteGroup(groupId) {
   return requestBackend('/api/groups/delete', { groupId })
 }
 
-export function updateGroup({ groupId, name, subject, telegram_group_link, color, billing_day, price_per_month, schedule_template }) {
+export function updateGroup({ groupId, name, subject, telegram_group_link, color, billing_day, price_per_month, schedule_template, roomId, teacherId }) {
   return requestBackend('/api/groups/update', {
     groupId,
     name,
@@ -111,6 +169,8 @@ export function updateGroup({ groupId, name, subject, telegram_group_link, color
     billing_day,
     price_per_month,
     schedule_template,
+    roomId,
+    teacherId,
   })
 }
 
@@ -168,8 +228,8 @@ export function markPaymentPaid({ paymentId, method, note }) {
   return requestBackend('/api/payments/mark-paid', { paymentId, method, note })
 }
 
-export function createPayment({ studentId, groupId, teacherId, amount, month }) {
-  return requestBackend('/api/payments/create', { studentId, groupId, teacherId, amount, month })
+export function createPayment({ studentId, groupId, teacherId, amount, month, year }) {
+  return requestBackend('/api/payments/create', { studentId, groupId, teacherId, amount, month, year })
 }
 
 // ─── Student-side API ─────────────────────────────────────
@@ -229,8 +289,8 @@ export function updateUserSettings(payload) {
   return requestBackend('/api/user/settings', payload)
 }
 
-export function deleteUserAccount() {
-  return requestBackend('/api/user/delete')
+export function deleteUserAccount({ transferOwnerId, confirmDeleteCenter } = {}) {
+  return requestBackend('/api/user/delete', { transferOwnerId, confirmDeleteCenter })
 }
 
 export function remindDebtors(params = {}) {
@@ -289,7 +349,7 @@ export function fetchTeacherSalary(month, year) {
   return requestBackend('/api/teacher/my-salary', { month, year })
 }
 
-// ─── Billing API (Legacy stubs) ───────────────────────────
+// ─── Multi-Tenant SaaS Billing API ────────────────────────
 
 export function fetchBillingStatus() {
   return requestBackend('/api/billing/status')
@@ -297,6 +357,14 @@ export function fetchBillingStatus() {
 
 export function createBillingOrder({ planId }) {
   return requestBackend('/api/billing/create-order', { planId })
+}
+
+export function submitBillingPayment({ orderId, note }) {
+  return requestBackend('/api/billing/submit-payment', { orderId, note })
+}
+
+export function cancelBillingOrder(orderId) {
+  return requestBackend('/api/billing/cancel-order', { orderId })
 }
 
 export function toggleAutoRenew(autoRenew) {

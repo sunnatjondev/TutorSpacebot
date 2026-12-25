@@ -1,9 +1,10 @@
 import { Suspense, lazy, useEffect, useState } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import { useTelegram } from './hooks/useTelegram'
+import { useI18n } from './i18n/index.jsx'
 import { upsertTelegramUser } from './hooks/api/auth'
 import { joinGroupByToken } from './hooks/api/useStudent'
-import { isBackendConfigured } from './lib/backend'
+import { joinStudentClaim, isBackendConfigured, onAuthError } from './lib/backend'
 import { LS_ROLE_KEY, LS_TG_ID_KEY } from './lib/constants'
 import RouteGuard from './components/RouteGuard'
 
@@ -43,7 +44,49 @@ function LoadingScreen() {
   )
 }
 
-function AuthGate() {
+function SessionExpiredScreen({ error }) {
+  const { lang } = useI18n()
+  const isRu = lang === 'ru'
+  const canClose = Boolean(window?.Telegram?.WebApp?.close)
+
+  const title = isRu ? 'Сессия Telegram истекла' : 'Telegram sessiyasi tugadi'
+  const description = error?.code === 'AUTH_MISSING'
+    ? (isRu
+      ? 'Не удалось подтвердить запуск из Telegram. Закройте и заново откройте Mini App.'
+      : "Telegram orqali kirishni tasdiqlab bo'lmadi. Mini App'ni yopib, qaytadan oching.")
+    : (isRu
+      ? 'Срок действия авторизации истёк или подпись недействительна. Переоткройте Mini App, чтобы продолжить.'
+      : "Avtorizatsiya muddati tugagan yoki imzo noto'g'ri. Davom etish uchun Mini App'ni qaytadan oching.")
+
+  return (
+    <div className="min-h-screen bg-surface-lowest text-on-surface flex items-center justify-center px-6">
+      <div className="m3-card w-full max-w-sm text-center space-y-4">
+        <h1 className="m3-title-lg text-on-surface">{title}</h1>
+        <p className="text-m3-body-md text-on-surface-variant">{description}</p>
+        <div className="flex flex-col gap-2 pt-2">
+          <button
+            type="button"
+            className="m3-btn-filled w-full"
+            onClick={() => window.location.reload()}
+          >
+            {isRu ? 'Обновить' : 'Qayta yuklash'}
+          </button>
+          {canClose && (
+            <button
+              type="button"
+              className="m3-btn-outline w-full"
+              onClick={() => window.Telegram.WebApp.close()}
+            >
+              {isRu ? 'Закрыть Mini App' : "Mini App'ni yopish"}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function AuthGate({ onSessionExpired }) {
   const { user, ready } = useTelegram()
   const navigate = useNavigate()
   const [checking, setChecking] = useState(true)
@@ -60,12 +103,26 @@ function AuthGate() {
       const startParam = tg?.initDataUnsafe?.start_param || new URLSearchParams(window.location.search).get('startapp')
       const isInvite = startParam && startParam.startsWith('invite_')
       const inviteToken = isInvite ? startParam.replace('invite_', '') : null
+      const isClaim = startParam && startParam.startsWith('claim_')
+      const claimToken = isClaim ? startParam.replace('claim_', '') : null
 
       if (isBackendConfigured && user) {
         try {
           let dbUser = await upsertTelegramUser(user)
 
-          if (inviteToken) {
+          if (claimToken) {
+            const claimRes = await joinStudentClaim(claimToken)
+            if (claimRes.success || claimRes.user) {
+              dbUser = { ...(claimRes.user || {}), role: 'student' }
+              if (tg?.showAlert) {
+                tg.showAlert("Telegram profilingiz talaba kartasiga ulandi! 🎉")
+              }
+            } else {
+              const claimErr = claimRes.error || "Bog'lash havolasi yaroqsiz yoki muddati tugagan ❌"
+              if (tg?.showAlert) tg.showAlert(claimErr)
+              else alert(claimErr)
+            }
+          } else if (inviteToken) {
             const joinRes = await joinGroupByToken(inviteToken)
             if (joinRes.success) {
               dbUser = { ...dbUser, role: joinRes.role }
@@ -75,7 +132,11 @@ function AuthGate() {
                 alert(`Tabriklaymiz! Siz "${joinRes.groupName}" guruhiga qo'shildingiz! 🎉`)
               }
             } else {
-              const errMsg = 'Guruh topilmadi yoki taklif havolasi yaroqsiz ❌'
+              const errMsg = joinRes.code === 'subscription_expired'
+                ? "Ushbu o'quv markazining obunasi tugagan. O'qituvchi bilan bog'laning."
+                : joinRes.code === 'plan_limit_reached'
+                ? "Markaz tarifidagi o'quvchilar limitiga yetilgan. O'qituvchi bilan bog'laning."
+                : 'Guruh topilmadi yoki taklif havolasi yaroqsiz ❌'
               if (tg?.showAlert) {
                 tg.showAlert(errMsg)
               } else {
@@ -98,7 +159,14 @@ function AuthGate() {
             return
           }
         } catch (error) {
-          console.error('[Auth] Supabase check failed:', error)
+          console.error('[Auth] Session check failed:', error)
+          if (error?.status === 401 || error?.name === 'AuthError') {
+            localStorage.removeItem(LS_ROLE_KEY)
+            localStorage.removeItem(LS_TG_ID_KEY)
+            onSessionExpired?.(error)
+            setChecking(false)
+            return
+          }
         }
       }
 
@@ -122,7 +190,7 @@ function AuthGate() {
     }
 
     checkUser()
-  }, [ready, user, navigate])
+  }, [ready, user, navigate, onSessionExpired])
 
   if (checking) {
     return <LoadingScreen />
@@ -165,18 +233,29 @@ function ScrollToTop() {
 }
 
 export default function App() {
+  const [authError, setAuthError] = useState(null)
+
   useEffect(() => {
     if ('scrollRestoration' in window.history) {
       window.history.scrollRestoration = 'manual'
     }
+    return onAuthError((error) => {
+      localStorage.removeItem(LS_ROLE_KEY)
+      localStorage.removeItem(LS_TG_ID_KEY)
+      setAuthError(error)
+    })
   }, [])
+
+  if (authError) {
+    return <SessionExpiredScreen error={authError} />
+  }
 
   return (
     <BrowserRouter>
       <ScrollToTop />
       <Suspense fallback={<LoadingScreen />}>
         <Routes>
-          <Route path="/" element={<AuthGate />} />
+          <Route path="/" element={<AuthGate onSessionExpired={setAuthError} />} />
 
           {/* Admin Routes */}
           <Route path="/admin/home" element={<RouteGuard role="admin"><AdminDashboard /></RouteGuard>} />
@@ -187,6 +266,7 @@ export default function App() {
           <Route path="/admin/groups" element={<RouteGuard role="admin"><TeacherGroups /></RouteGuard>} />
           <Route path="/admin/groups/:id" element={<RouteGuard role="admin"><GroupDetail /></RouteGuard>} />
           <Route path="/admin/settings" element={<RouteGuard role="admin"><TeacherSettings /></RouteGuard>} />
+          <Route path="/admin/subscription" element={<RouteGuard role="admin"><Subscription /></RouteGuard>} />
 
           {/* Teacher Routes */}
           <Route path="/teacher/home" element={<RouteGuard role={['teacher', 'admin']}><TeacherDashboard /></RouteGuard>} />
@@ -198,7 +278,7 @@ export default function App() {
           <Route path="/teacher/analytics" element={<RouteGuard role={['teacher', 'admin']}><TeacherAnalytics /></RouteGuard>} />
           <Route path="/teacher/settings" element={<RouteGuard role={['teacher', 'admin']}><TeacherSettings /></RouteGuard>} />
           <Route path="/teacher/add-student" element={<RouteGuard role={['teacher', 'admin']}><AddStudent /></RouteGuard>} />
-          <Route path="/teacher/subscription" element={<Navigate to="/teacher/home" replace />} />
+          <Route path="/teacher/subscription" element={<RouteGuard role={['teacher', 'admin']}><Subscription /></RouteGuard>} />
 
           <Route path="/student/home" element={<RouteGuard role="student"><StudentDashboard /></RouteGuard>} />
           <Route path="/student/groups" element={<RouteGuard role="student"><StudentGroups /></RouteGuard>} />

@@ -1,42 +1,49 @@
+const TONE_CLASSES = [
+  'bg-primary-container text-on-primary-container',
+  'bg-secondary-container text-on-secondary-container',
+  'bg-tertiary-container text-on-tertiary-container',
+  'bg-success-container text-on-success-container',
+  'bg-warning-container text-on-warning-container',
+]
 
-export function Avatar({ name, size = 'md', src, color }) {
+const COLOR_MAP = {
+  purple: 'bg-primary-container text-on-primary-container',
+  blue: 'bg-secondary-container text-on-secondary-container',
+  pink: 'bg-tertiary-container text-on-tertiary-container',
+  green: 'bg-success-container text-on-success-container',
+  teal: 'bg-success-container text-on-success-container',
+  orange: 'bg-warning-container text-on-warning-container',
+}
+
+export function Avatar({ name, size = 'md', src, photoUrl, color, className = '' }) {
+  const imageSrc = src || photoUrl
   const initials = name
-    ? name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()
+    ? name.trim().split(/\s+/).map((n) => n[0]).join('').slice(0, 2).toUpperCase()
     : '?'
 
   const sizes = {
-    xs: 'w-7 h-7 text-[10px]',
-    sm: 'w-9 h-9 text-xs',
-    md: 'w-10 h-10 text-sm',
-    lg: 'w-12 h-12 text-base',
-    xl: 'w-16 h-16 text-lg',
+    xs: 'w-8 h-8 text-m3-label-sm',
+    sm: 'w-9 h-9 text-m3-label-md',
+    md: 'w-11 h-11 text-m3-title-sm',
+    lg: 'w-12 h-12 text-m3-title-md',
+    xl: 'w-16 h-16 text-m3-headline-sm',
   }
 
-  const colorMap = {
-    purple: 'from-purple-600 to-indigo-600',
-    orange: 'from-orange-500 to-amber-600',
-    teal: 'from-teal-600 to-cyan-600',
-    pink: 'from-pink-600 to-rose-600',
-    green: 'from-emerald-600 to-teal-700',
-    blue: 'from-blue-600 to-indigo-600',
-  }
+  const toneIndex = name ? name.charCodeAt(0) % TONE_CLASSES.length : 0
+  const toneClass = (color && COLOR_MAP[color]) || TONE_CLASSES[toneIndex]
 
-  // Generate a consistent color from name
-  const colors = Object.values(colorMap)
-  const colorIndex = name ? name.charCodeAt(0) % colors.length : 0
-  const gradientClass = color ? colorMap[color] || colorMap.purple : colors[colorIndex]
-
-  if (src) {
+  if (imageSrc) {
     return (
-      <div className={`${sizes[size]} rounded-full overflow-hidden flex-shrink-0`}>
-        <img src={src} alt={name} className="w-full h-full object-cover" />
+      <div className={`${sizes[size] || sizes.md} rounded-full overflow-hidden shrink-0 ${className}`}>
+        <img src={imageSrc} alt={name || 'Avatar'} className="w-full h-full object-cover" />
       </div>
     )
   }
 
   return (
     <div
-      className={`${sizes[size]} rounded-full flex items-center justify-center font-bold text-white flex-shrink-0 bg-gradient-to-br ${gradientClass}`}
+      className={`${sizes[size] || sizes.md} rounded-full flex items-center justify-center font-bold shrink-0 ${toneClass} ${className}`}
+      aria-hidden="true"
     >
       {initials}
     </div>

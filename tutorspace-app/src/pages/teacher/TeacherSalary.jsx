@@ -9,6 +9,7 @@ import {
   TrendingUp,
 } from 'lucide-react'
 import { BottomNav } from '../../components/layout/BottomNav'
+import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
@@ -22,7 +23,16 @@ export default function TeacherSalary() {
   const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1)
   const [selectedYear, setSelectedYear] = useState(now.getFullYear())
 
-  const { data, isLoading } = useTeacherSalary(user?.id, selectedMonth, selectedYear)
+  const { data, isLoading, isError, error, refetch, isFetching } = useTeacherSalary(user?.id, selectedMonth, selectedYear)
+
+  if (isError && !data) {
+    return (
+      <div className="min-h-screen bg-surface-lowest pb-28 text-on-surface px-5 pt-10">
+        <QueryErrorState error={error} onRetry={refetch} retrying={isFetching} />
+        <BottomNav role="teacher" />
+      </div>
+    )
+  }
 
   if (isLoading) {
     return (
@@ -69,7 +79,7 @@ export default function TeacherSalary() {
             </div>
           </div>
 
-          {/* Month selector */}
+          {/* Month & Year selectors */}
           <div className="flex gap-1.5">
             <select
               value={selectedMonth}
@@ -81,8 +91,20 @@ export default function TeacherSalary() {
             >
               {[...Array(12)].map((_, i) => (
                 <option key={i + 1} value={i + 1}>
-                  {new Date(2026, i, 1).toLocaleString(lang === 'ru' ? 'ru' : 'uz', { month: 'short' })}
+                  {new Date(selectedYear, i, 1).toLocaleString(lang === 'ru' ? 'ru' : 'uz', { month: 'short' })}
                 </option>
+              ))}
+            </select>
+            <select
+              value={selectedYear}
+              onChange={(e) => {
+                haptic?.selection()
+                setSelectedYear(Number(e.target.value))
+              }}
+              className="rounded-lg border border-outline-variant/60 bg-surface px-2 py-1 text-xs font-bold text-on-surface"
+            >
+              {[now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map((yr) => (
+                <option key={yr} value={yr}>{yr}</option>
               ))}
             </select>
           </div>

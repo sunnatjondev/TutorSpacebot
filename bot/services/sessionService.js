@@ -1,14 +1,14 @@
-import { supabase, requireServiceSupabase, getUserRowByTelegramId, upsertTrustedTelegramUser, requireUserRow, requireGroupOwner, requireSessionOwner } from '../db.js'
-import { signSupabaseAppJwt, verifyTelegramInitData } from '../auth.js'
-import { checkTeacherSubscription } from './authService.js'
-import { getUrlOrigin, escapeHtml, escapeMarkdown, escapeMarkdownV2, buildTelegramUserPayload, getCurrentPeriod, generateInviteToken, buildStudentName } from '../helpers.js'
-import { validate } from '../validation.js'
+import { supabase, requireServiceSupabase, requireUserRow, requireGroupOwner, requireSessionOwner } from '../db.js'
 import { config } from '../config.js'
+import { assertSubscriptionActive } from './subscriptionService.js'
 
 export async function handleSessionCreate(telegramUser, body) {
   requireServiceSupabase()
   const user = await requireUserRow(telegramUser)
-  await requireGroupOwner(user.id, body.groupId, user.role)
+  const group = await requireGroupOwner(user.id, body.groupId, user.role, user.center_id)
+  if (group.center_id) {
+    await assertSubscriptionActive(group.center_id)
+  }
 
   const { data, error } = await supabase
     .from('sessions')
@@ -28,7 +28,7 @@ export async function handleSessionCreate(telegramUser, body) {
 export async function handleSessionUpdate(telegramUser, body) {
   requireServiceSupabase()
   const user = await requireUserRow(telegramUser)
-  await requireSessionOwner(user.id, body.sessionId, user.role)
+  await requireSessionOwner(user.id, body.sessionId, user.role, user.center_id)
 
   const updatePayload = {}
   if (body.status !== undefined) updatePayload.status = body.status
@@ -48,7 +48,7 @@ export async function handleSessionUpdate(telegramUser, body) {
 export async function handleSessionDelete(telegramUser, body) {
   requireServiceSupabase()
   const user = await requireUserRow(telegramUser)
-  await requireSessionOwner(user.id, body.sessionId, user.role)
+  await requireSessionOwner(user.id, body.sessionId, user.role, user.center_id)
 
   const { error } = await supabase.from('sessions').delete().eq('id', body.sessionId)
   if (error) throw error

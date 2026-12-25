@@ -4,80 +4,93 @@ import { config } from '../config.js'
 export async function runSubscriptionReminder(bot, supabase, claimNotification) {
   try {
     const now = new Date()
-    const warningWindow = new Date()
-    warningWindow.setDate(now.getDate() + 3) // 3 days from now
+    const warningWindow = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000)
 
-    // 1. Check for expired subscriptions
+    // 1. Mark expired center subscriptions and notify owner once
     const { data: expiredSubs, error: expError } = await supabase
       .from('subscriptions')
-      .select('id, teacher_id, teacher:users(telegram_id, language)')
+      .select(`
+        id, center_id,
+        center:centers(name, owner:users!centers_owner_id_fkey(telegram_id, language)),
+        teacher:users(telegram_id, language)
+      `)
       .in('status', ['active', 'trial'])
       .lt('expires_at', now.toISOString())
 
     if (!expError && expiredSubs) {
       for (const sub of expiredSubs) {
-        await supabase.from('subscriptions').update({ status: 'expired' }).eq('id', sub.id)
-        if (sub.teacher?.telegram_id) {
-          try {
-            const lang = sub.teacher.language || 'uz'
-            const text = t(lang, 'sub_expired')
-            await bot.sendMessage(sub.teacher.telegram_id, text, { parse_mode: 'HTML' })
-          } catch (sendErr) {
-            console.error(`Failed to send expiry notice to ${sub.teacher.telegram_id}:`, sendErr.message)
-          }
+        await supabase
+          .from('subscriptions')
+          .update({ status: 'expired', updated_at: now.toISOString() })
+          .eq('id', sub.id)
+
+        const owner = sub.center?.owner || sub.teacher
+        if (!owner?.telegram_id) continue
+
+        const claimed = await claimNotification('sub_expired', sub.id, owner.telegram_id)
+        if (!claimed) continue
+
+        try {
+          const lang = owner.language || 'uz'
+          const appUrl = config.WEBAPP_URL || ''
+          await bot.sendMessage(owner.telegram_id, t(lang, 'sub_expired'), {
+            parse_mode: 'HTML',
+            reply_markup: appUrl
+              ? {
+                  inline_keyboard: [[{
+                    text: lang === 'ru' ? '💳 Продлить подписку' : '💳 Obunani uzaytirish',
+                    web_app: { url: `${appUrl}/teacher/subscription` },
+                  }]],
+                }
+              : undefined,
+          })
+        } catch (sendErr) {
+          console.error(`Failed to send expiry notice to ${owner.telegram_id}:`, sendErr.message)
         }
       }
     }
 
-    // 2. Warn for subscriptions expiring in exactly 3 days
+    // 2. Warn center owners within 3 days before expiry
     const { data: warningSubs, error: warnError } = await supabase
       .from('subscriptions')
-      .select('id, expires_at, teacher_id, auto_renew, teacher:users(telegram_id, language)')
+      .select(`
+        id, center_id, expires_at,
+        center:centers(name, owner:users!centers_owner_id_fkey(telegram_id, language)),
+        teacher:users(telegram_id, language)
+      `)
       .in('status', ['active', 'trial'])
       .gt('expires_at', now.toISOString())
       .lt('expires_at', warningWindow.toISOString())
 
     if (!warnError && warningSubs) {
       for (const sub of warningSubs) {
-        if (sub.teacher?.telegram_id) {
-          const now_month = `${now.getFullYear()}-${now.getMonth() + 1}`
-          const claimed = await claimNotification('sub_warning', `${sub.id}:${now_month}`, sub.teacher.telegram_id)
-          if (claimed) {
-            const lang = sub.teacher.language || 'uz'
-            const dateStr = new Date(sub.expires_at).toLocaleDateString('uz-UZ')
-            const appUrl = config.WEBAPP_URL || 'https://tutorspace-app.loca.lt'
-            
-            let text = t(lang, 'sub_warning', dateStr)
-            
-            // If they don't have auto renew enabled, remind them to renew
-            if (!sub.auto_renew) {
-                text += lang === 'ru' 
-                    ? `\n\n⚠️ Нажмите кнопку ниже, чтобы продлить её в 1 клик.`
-                    : `\n\n⚠️ Obunani uzaytirish uchun quyidagi tugmani bosing.`;
-            } else {
-                text += lang === 'ru'
-                    ? `\n\n✅ У вас включено автопродление. Оплата будет списана автоматически.`
-                    : `\n\n✅ Sizda avtomatik uzaytirish yoqilgan. To'lov avtomatik yechiladi.`;
-            }
+        const owner = sub.center?.owner || sub.teacher
+        if (!owner?.telegram_id) continue
 
-            try {
-                await bot.sendMessage(sub.teacher.telegram_id, text, { 
-                  parse_mode: 'HTML',
-                  reply_markup: !sub.auto_renew ? {
-                    inline_keyboard: [[{ 
-                      text: lang === 'ru' ? '🔄 Продлить подписку' : '🔄 Obunani uzaytirish', 
-                      web_app: { url: `${appUrl}/teacher/subscription` } 
-                    }]]
-                  } : undefined
-                })
-            } catch (err) {
-                console.error(`runSubscriptionReminder failed to send warning to ${sub.teacher.telegram_id}`, err.message)
-            }
-          }
+        const bucket = `${sub.id}:${now.getFullYear()}-${now.getMonth() + 1}-${sub.expires_at.slice(0, 10)}`
+        const claimed = await claimNotification('sub_warning', bucket, owner.telegram_id)
+        if (!claimed) continue
+
+        try {
+          const lang = owner.language || 'uz'
+          const dateStr = new Date(sub.expires_at).toLocaleDateString(lang === 'ru' ? 'ru-RU' : 'uz-UZ')
+          const appUrl = config.WEBAPP_URL || ''
+          await bot.sendMessage(owner.telegram_id, t(lang, 'sub_warning', dateStr), {
+            parse_mode: 'HTML',
+            reply_markup: appUrl
+              ? {
+                  inline_keyboard: [[{
+                    text: lang === 'ru' ? '🔄 Продлить подписку' : '🔄 Obunani uzaytirish',
+                    web_app: { url: `${appUrl}/teacher/subscription` },
+                  }]],
+                }
+              : undefined,
+          })
+        } catch (err) {
+          console.error(`runSubscriptionReminder warning failed for ${owner.telegram_id}:`, err.message)
         }
       }
     }
-
   } catch (err) {
     console.error('Subscription cron error:', err.message)
   }

@@ -15,30 +15,26 @@ dotenv.config({ path: path.resolve(__dirname, '../bot.env') })
 const BOT_TOKEN = process.env.BOT_TOKEN
 const SUPABASE_URL = process.env.SUPABASE_URL
 const rawSupabaseServiceKey = process.env.SUPABASE_SERVICE_KEY
-const rawSupabaseAnonKey = process.env.SUPABASE_ANON_KEY
 const SUPABASE_SERVICE_KEY = rawSupabaseServiceKey && !rawSupabaseServiceKey.includes('YOUR_SERVICE_ROLE_KEY')
   ? rawSupabaseServiceKey
   : ''
-const SUPABASE_KEY = SUPABASE_SERVICE_KEY || rawSupabaseAnonKey
 
 if (!BOT_TOKEN) {
   throw new Error('BOT_TOKEN is required. Add it to bot/.env or ../bot.env before starting the worker.')
 }
 
-const hasSupabase = Boolean(SUPABASE_URL && SUPABASE_KEY)
-if (!hasSupabase) {
-  console.log('Worker disabled: Supabase not configured.')
-  process.exit(0)
+if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) {
+  throw new Error('SUPABASE_URL and a valid SUPABASE_SERVICE_KEY are required for the worker. Refusing to fall back to SUPABASE_ANON_KEY.')
 }
 
 // Worker only sends messages, NO polling to avoid conflicting with the main bot process
 const bot = new TelegramBot(BOT_TOKEN, { polling: false })
-const supabase = createClient(SUPABASE_URL, SUPABASE_KEY)
+const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY)
 
 setBot(bot)
 
 console.log('TutorSpace Background Worker process started')
-console.log('Supabase connected for crons')
+console.log('Supabase connected for crons (service_role)')
 
 startCronJobs(bot, supabase)
 
@@ -46,3 +42,7 @@ startCronJobs(bot, supabase)
 process.on('SIGINT', () => { process.exit(0) })
 process.on('SIGTERM', () => { process.exit(0) })
 process.on('unhandledRejection', (error) => console.error('Worker unhandled promise rejection:', error))
+process.on('uncaughtException', (error) => {
+  console.error('Worker uncaught exception:', error)
+  process.exit(1)
+})

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { CalendarDays, CheckCircle, BookOpen } from 'lucide-react'
 import { BottomNav } from '../../components/layout/BottomNav'
 import { CustomDatePickerModal } from '../../components/ui/CustomDatePickerModal'
+import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { useStudentSchedule, useStudentAllSessions, useStudentHomework } from '../../hooks/api/useStudent'
@@ -46,9 +47,9 @@ export default function StudentSchedule() {
   const [showDatePicker, setShowDatePicker] = useState(false)
   const days = getDayDates(baseDate)
   const weekStartKey = days[0].getTime()
-  const { data: sessions } = useStudentSchedule(user?.id, weekStartKey)
+  const { data: sessions, isError: sessionsError, error: sessionsErr, refetch: refetchSessions, isFetching: fetchingSessions } = useStudentSchedule(user?.id, weekStartKey)
   const { data: allSessions } = useStudentAllSessions(user?.id)
-  const { data: homeworks } = useStudentHomework(user?.id)
+  const { data: homeworks, isError: hwError, error: hwErr, refetch: refetchHw, isFetching: fetchingHw } = useStudentHomework(user?.id)
 
   const allMarkedDates = useMemo(() => {
     const dates = new Set()
@@ -145,7 +146,7 @@ export default function StudentSchedule() {
                   setSelectedDay(index)
                   haptic?.selection()
                 }}
-                className={`flex flex-1 flex-col items-center gap-0.5 rounded-2xl px-0.5 py-2 transition-all duration-200 active:scale-95 ${
+                className={`flex flex-1 flex-col items-center gap-0.5 rounded-2xl px-0.5 py-2 transition-transform duration-200 active:scale-95 ${
                   isSelected ? 'bg-primary shadow-sm' : isToday ? 'bg-surface-high' : ''
                 }`}
               >
@@ -166,6 +167,19 @@ export default function StudentSchedule() {
             )
           })}
         </div>
+
+        {(sessionsError || hwError) && (
+          <QueryErrorState
+            compact
+            className="mb-4"
+            error={sessionsErr || hwErr}
+            retrying={fetchingSessions || fetchingHw}
+            onRetry={() => {
+              if (sessionsError) refetchSessions()
+              if (hwError) refetchHw()
+            }}
+          />
+        )}
 
         <div className="space-y-3">
           {daySessions.length > 0 ? (

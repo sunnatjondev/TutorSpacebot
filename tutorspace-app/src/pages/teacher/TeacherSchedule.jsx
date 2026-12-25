@@ -5,6 +5,7 @@ import { BottomNav } from '../../components/layout/BottomNav'
 import { Modal } from '../../components/ui/Modal'
 import { CustomDatePickerModal } from '../../components/ui/CustomDatePickerModal'
 import { useTelegram } from '../../hooks/useTelegram'
+import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useI18n } from '../../i18n/index.jsx'
 import { useCreateSession, useDeleteSession, useTeacherGroups, useTeacherSchedule, useTeacherAllSessions, useUpdateSession } from '../../hooks/api/useTeacher'
 
@@ -119,12 +120,9 @@ function CreateLessonModal({ groups, initialDate, onClose, onCreated, haptic, t,
         })
       } catch (err) {
         allSuccess = false
-        let displayError = err.message || t('teacherSchedule.createError')
-        if (err.message === 'subscription_expired') {
-          displayError = lang === 'ru' 
-            ? 'Срок подписки истек! Продлите подписку для создания урока.' 
-            : "Obuna muddati tugagan! Dars yaratish uchun obunangizni uzaytiring."
-        }
+        const displayError = err.message === 'subscription_expired'
+          ? (lang === 'ru' ? 'Срок подписки истёк! Продлите подписку для создания урока.' : "Obuna muddati tugagan! Dars yaratish uchun obunangizni uzaytiring.")
+          : (err.message || t('teacherSchedule.createError'))
         setError(displayError)
       }
     }
@@ -181,7 +179,7 @@ function CreateLessonModal({ groups, initialDate, onClose, onCreated, haptic, t,
                     setSelectedGroupId(group.id)
                     haptic?.selection?.()
                   }}
-                  className={`rounded-[16px] border px-4 py-3 text-left transition-all duration-200 ${
+                  className={`rounded-[16px] border px-4 py-3 text-left transition-colors duration-200 ${
                     active
                       ? 'border-brand bg-brand/15 text-on-surface'
                       : 'border-outline-variant bg-level-1 text-on-surface-variant'
@@ -313,9 +311,9 @@ export default function TeacherSchedule() {
 
   const weekStart = days[0]
   const weekStartKey = weekStart.getTime()
-  const { data: sessions, refetch } = useTeacherSchedule(user?.id, weekStartKey)
+  const { data: sessions, isError: sessionsError, error: sessionsErr, refetch, isFetching: fetchingSessions } = useTeacherSchedule(user?.id, weekStartKey)
   const { data: allSessions } = useTeacherAllSessions(user?.id)
-  const { data: groups } = useTeacherGroups(user?.id)
+  const { data: groups, isError: groupsError, error: groupsErr, refetch: refetchGroups, isFetching: fetchingGroups } = useTeacherGroups(user?.id)
 
   const allMarkedDates = useMemo(() => {
     const dates = new Set()
@@ -450,7 +448,7 @@ export default function TeacherSchedule() {
                   setSelectedDay(index)
                   haptic?.selection()
                 }}
-                className={`flex flex-1 flex-col items-center gap-0.5 rounded-2xl px-0.5 py-2 transition-all duration-200 active:scale-95 ${
+                className={`flex flex-1 flex-col items-center gap-0.5 rounded-2xl px-0.5 py-2 transition-transform duration-200 active:scale-95 ${
                   isSelected ? 'bg-primary shadow-sm' : isToday ? 'bg-surface-high' : ''
                 }`}
               >
@@ -471,6 +469,19 @@ export default function TeacherSchedule() {
             )
           })}
         </div>
+
+        {(sessionsError || groupsError) && (
+          <QueryErrorState
+            compact
+            className="mb-4"
+            error={sessionsErr || groupsErr}
+            retrying={fetchingSessions || fetchingGroups}
+            onRetry={() => {
+              if (sessionsError) refetch()
+              if (groupsError) refetchGroups()
+            }}
+          />
+        )}
 
         <div className="space-y-3">
           {displaySessions.length > 0 ? (
@@ -515,7 +526,7 @@ export default function TeacherSchedule() {
                     <p className="text-xs font-semibold text-on-surface-variant">{time}</p>
                   </div>
                   <div
-                    className={`flex-1 rounded-[24px] border p-4 transition-all duration-200 ${
+                    className={`flex-1 rounded-[24px] border p-4 transition-colors duration-200 ${
                       isDone
                         ? 'border-outline-variant bg-surface-container'
                         : isInProgress
@@ -619,7 +630,7 @@ export default function TeacherSchedule() {
       </div>
 
       <button
-        className="fixed bottom-[96px] right-4 h-16 w-16 flex items-center justify-center rounded-[24px] bg-primary text-on-primary shadow-m3-elevation-3 transition-all duration-300 active:scale-90 z-40"
+        className="fixed bottom-[96px] right-4 h-16 w-16 flex items-center justify-center rounded-[24px] bg-primary text-on-primary shadow-m3-elevation-3 transition-[transform,background-color,color,border-color,opacity] duration-300 active:scale-90 z-40"
         onClick={() => {
           haptic?.medium()
           setShowCreate(true)

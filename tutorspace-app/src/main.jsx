@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client'
 import App from './App.jsx'
 import { I18nProvider } from './i18n/index.jsx'
 import { ThemeProvider } from './hooks/useTheme.jsx'
+import { SnackbarProvider } from './components/ui/m3/Snackbar.jsx'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import './index.css'
 
@@ -30,10 +31,20 @@ class ErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div style={{ padding: 24, textAlign: 'center', color: '#E6E0E9', background: '#141218', minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-          <h2 style={{ fontSize: 20, marginBottom: 12 }}>Ошибка приложения</h2>
-          <p style={{ fontSize: 14, color: '#938F99', marginBottom: 20 }}>Xatolik yuz berdi. Ilovani qayta yuklang.</p>
-          <button onClick={() => window.location.reload()} style={{ padding: '10px 24px', borderRadius: 12, background: '#D0BCFF', color: '#381E72', fontWeight: 700, border: 'none', cursor: 'pointer' }}>Qayta yuklash</button>
+        <div
+          className="min-h-screen bg-surface-lowest text-on-surface flex flex-col items-center justify-center px-6 text-center gap-4"
+        >
+          <h2 className="m3-title-lg">Ошибка приложения</h2>
+          <p className="text-m3-body-md text-on-surface-variant">
+            Xatolik yuz berdi. Ilovani qayta yuklang.
+          </p>
+          <button
+            type="button"
+            className="m3-btn-filled"
+            onClick={() => window.location.reload()}
+          >
+            Qayta yuklash
+          </button>
         </div>
       )
     }
@@ -47,7 +58,9 @@ ReactDOM.createRoot(document.getElementById('root')).render(
       <QueryClientProvider client={queryClient}>
         <I18nProvider>
           <ThemeProvider>
-            <App />
+            <SnackbarProvider>
+              <App />
+            </SnackbarProvider>
           </ThemeProvider>
         </I18nProvider>
       </QueryClientProvider>

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { syncTelegramThemeColors } from './telegramTheme.js'
 
 function getGreeting() {
   const hour = new Date().getHours()
@@ -9,9 +10,47 @@ function getGreeting() {
 
 function getGreetingRu() {
   const hour = new Date().getHours()
-  if (hour < 12) return '\u0414\u043e\u0431\u0440\u043e\u0435 \u0443\u0442\u0440\u043e'
-  if (hour < 17) return '\u0414\u043e\u0431\u0440\u044b\u0439 \u0434\u0435\u043d\u044c'
-  return '\u0414\u043e\u0431\u0440\u044b\u0439 \u0432\u0435\u0447\u0435\u0440'
+  if (hour < 12) return 'Доброе утро'
+  if (hour < 17) return 'Добрый день'
+  return 'Добрый вечер'
+}
+
+// Module-level LIFO stack so sheets/modals intercept Telegram BackButton
+// without wiping underlying screen navigation handlers.
+const backButtonStack = []
+let backListenerBound = false
+let boundTgRef = null
+
+function handleGlobalBackClick() {
+  const top = backButtonStack[backButtonStack.length - 1]
+  if (top?.handlerRef?.current) {
+    top.handlerRef.current()
+  }
+}
+
+function syncBackButton(tg) {
+  if (!tg?.BackButton) return
+  if (boundTgRef !== tg) {
+    if (boundTgRef?.BackButton && backListenerBound) {
+      boundTgRef.BackButton.offClick?.(handleGlobalBackClick)
+    }
+    boundTgRef = tg
+    backListenerBound = false
+  }
+
+  if (backButtonStack.length > 0) {
+    if (!backListenerBound) {
+      tg.BackButton.onClick(handleGlobalBackClick)
+      backListenerBound = true
+    }
+    tg.BackButton.show()
+  } else {
+    if (backListenerBound) {
+      tg.BackButton.offClick?.(handleGlobalBackClick)
+      backListenerBound = false
+    }
+    tg.BackButton.hide()
+  }
 }
 
 export function useTelegram() {
@@ -32,6 +71,20 @@ export function useTelegram() {
       tg.ready()
       tg.expand()
       tg.disableVerticalSwipes?.()
+      const storedTheme = (() => {
+        try {
+          const val = localStorage.getItem('tutorspace-theme')
+          return val === 'light' || val === 'dark' ? val : null
+        } catch {
+          return null
+        }
+      })()
+      const activeTheme = document.documentElement.classList.contains('light')
+        ? 'light'
+        : document.documentElement.classList.contains('dark')
+          ? 'dark'
+          : (storedTheme || (tg.colorScheme === 'light' ? 'light' : 'dark'))
+      syncTelegramThemeColors(activeTheme, tg)
       updateViewportInsets()
       tg.onEvent?.('contentSafeAreaChanged', updateViewportInsets)
       tg.onEvent?.('safeAreaChanged', updateViewportInsets)
@@ -155,11 +208,27 @@ export function useTelegram() {
   }
 }
 
-export function useTelegramBackButton(callback) {
-  const { showBackButton, hideBackButton } = useTelegram()
+export function useTelegramBackHandler(callback, enabled = true) {
+  const { tg } = useTelegram()
+  const handlerRef = useRef(callback)
 
   useEffect(() => {
-    showBackButton(callback)
-    return () => hideBackButton()
-  }, [callback]) // eslint-disable-line react-hooks/exhaustive-deps
+    handlerRef.current = callback
+  }, [callback])
+
+  useEffect(() => {
+    if (!enabled) return undefined
+    const entry = { handlerRef }
+    backButtonStack.push(entry)
+    syncBackButton(tg)
+    return () => {
+      const idx = backButtonStack.lastIndexOf(entry)
+      if (idx !== -1) backButtonStack.splice(idx, 1)
+      syncBackButton(tg)
+    }
+  }, [enabled, tg])
+}
+
+export function useTelegramBackButton(callback) {
+  useTelegramBackHandler(callback, true)
 }

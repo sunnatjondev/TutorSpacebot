@@ -1,16 +1,22 @@
-import { supabase, requireServiceSupabase, requireUserRow } from '../db.js'
+import { supabase, requireServiceSupabase, requireUserRow, requireCenterId } from '../db.js'
 import { checkTeacherSubscription } from './authService.js'
-import { buildStudentName, getCurrentPeriod } from '../helpers.js'
+import { getCurrentPeriod } from '../helpers.js'
 import { getBot } from '../bot.js'
 import { autoCompleteExpiredSessions } from './sessionService.js'
+import { calculateTeacherMonthlySalary } from '../lib/salary.js'
 
-export async function handleTeacherDashboard(telegramUser, body = {}) {
-  requireServiceSupabase()
-  await autoCompleteExpiredSessions(supabase)
-  const user = await requireUserRow(telegramUser)
-  await ensureTeacherMonthlyPayments(user.id)
+export async function handleTeacherDashboard(telegramUser, body = {}, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
+  const autoComplete = deps.autoCompleteExpiredSessions || autoCompleteExpiredSessions
+  const getSubscription = deps.checkTeacherSubscription || checkTeacherSubscription
 
-  const subscription = await checkTeacherSubscription(user.id)
+  requireService()
+  await autoComplete(supabaseClient)
+  const user = await getUser(telegramUser)
+
+  const subscription = user.center_id ? await getSubscription(user.center_id) : null
 
   const todayStart = new Date()
   todayStart.setHours(0, 0, 0, 0)
@@ -18,11 +24,11 @@ export async function handleTeacherDashboard(telegramUser, body = {}) {
   todayEnd.setDate(todayEnd.getDate() + 1)
 
   const [groupsRes, unpaidRes] = await Promise.all([
-    supabase
+    supabaseClient
       .from('groups')
       .select('id, group_members(count)')
       .eq('teacher_id', user.id),
-    supabase
+    supabaseClient
       .from('payments')
       .select('amount, status, student:users!payments_student_id_fkey(first_name, last_name, username)')
       .eq('teacher_id', user.id)
@@ -37,7 +43,7 @@ export async function handleTeacherDashboard(telegramUser, body = {}) {
   const totalStudents = groups.reduce((sum, g) => sum + (g.group_members?.[0]?.count || 0), 0)
 
   const sessionsRes = groupIds.length
-    ? await supabase
+    ? await supabaseClient
         .from('sessions')
         .select('id, scheduled_at, status, group:groups(id, name, subject)')
         .in('group_id', groupIds)
@@ -61,7 +67,7 @@ export async function handleTeacherDashboard(telegramUser, body = {}) {
   const attendanceEnd = now < monthEnd ? now : monthEnd
 
   const attendanceRes = groupIds.length
-    ? await supabase
+    ? await supabaseClient
         .from('sessions')
         .select(`
           group_id, 
@@ -79,7 +85,7 @@ export async function handleTeacherDashboard(telegramUser, body = {}) {
     : { data: [], error: null }
 
   const overdueRes = groupIds.length
-    ? await supabase
+    ? await supabaseClient
         .from('sessions')
         .select('id, scheduled_at, status, group_id, groups(name)')
         .in('group_id', groupIds)
@@ -89,7 +95,7 @@ export async function handleTeacherDashboard(telegramUser, body = {}) {
     : { data: [], error: null }
 
   const homeworkRes = groupIds.length
-    ? await supabase
+    ? await supabaseClient
         .from('homework')
         .select('id, title, description, due_at, group_id, group:groups(name)')
         .in('group_id', groupIds)
@@ -185,28 +191,34 @@ export async function handleTeacherDashboard(telegramUser, body = {}) {
 export async function handleTeacherGroups(telegramUser) {
   requireServiceSupabase()
   const user = await requireUserRow(telegramUser)
+  const isAdmin = user.role === 'admin'
+  const centerId = isAdmin ? requireCenterId(user) : null
 
-  const [groupsRes, paymentsRes] = await Promise.all([
-    supabase
-      .from('groups')
-      .select('id, name, subject, color, created_at, group_members(count), sessions(id, scheduled_at, status, attendance(present))')
-      .eq('teacher_id', user.id)
-      .order('created_at', { ascending: false }),
-    supabase
-      .from('payments')
-      .select('group_id, student_id, status, period_month, period_year')
-      .eq('teacher_id', user.id),
-  ])
+  let groupsQuery = supabase
+    .from('groups')
+    .select('id, center_id, name, subject, color, price_per_month, created_at, group_members(count), sessions(id, scheduled_at, status, attendance(present))')
+    .order('created_at', { ascending: false })
 
-  if (groupsRes.error) throw groupsRes.error
-  if (paymentsRes.error) throw paymentsRes.error
+  if (isAdmin) {
+    groupsQuery = groupsQuery.eq('center_id', centerId)
+  } else {
+    groupsQuery = groupsQuery.eq('teacher_id', user.id)
+  }
 
-  const groups = groupsRes.data || []
-  if (!groups.length) return { ok: true, groups: [] }
+  const { data: groups, error: groupsError } = await groupsQuery
+  if (groupsError) throw groupsError
+  if (!groups?.length) return { ok: true, groups: [] }
+
+  const groupIdList = groups.map((g) => g.id)
+  const { data: paymentsData, error: paymentsError } = await supabase
+    .from('payments')
+    .select('group_id, student_id, status, period_month, period_year')
+    .in('group_id', groupIdList)
+
+  if (paymentsError) throw paymentsError
 
   const { month, year } = getCurrentPeriod()
-  const groupIds = new Set(groups.map((g) => g.id))
-  const payments = (paymentsRes.data || []).filter((p) => groupIds.has(p.group_id))
+  const payments = paymentsData || []
 
   const enriched = groups.map((group) => {
     const totalStudents = group.group_members?.[0]?.count || 0
@@ -243,64 +255,98 @@ export async function handleTeacherGroups(telegramUser) {
   return { ok: true, groups: enriched }
 }
 
-export async function ensureTeacherMonthlyPayments(teacherId) {
-  try {
-    const { month, year } = getCurrentPeriod()
-    const { data: groups, error } = await supabase
-      .from('groups')
-      .select(`
-        id, teacher_id, price_per_month,
-        group_members (
-          student_id
-        )
-      `)
-      .eq('teacher_id', teacherId)
-      .not('price_per_month', 'is', null)
+export async function ensureTeacherMonthlyPayments(teacherId = null, centerId = null, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const { month, year } = getCurrentPeriod()
+  let query = supabaseClient
+    .from('groups')
+    .select(`
+      id, teacher_id, center_id, price_per_month,
+      group_members (
+        student_id
+      )
+    `)
+    .not('price_per_month', 'is', null)
 
-    if (error || !groups || groups.length === 0) return
+  if (teacherId) {
+    query = query.eq('teacher_id', teacherId)
+  } else if (centerId) {
+    query = query.eq('center_id', centerId)
+  } else {
+    return 0
+  }
 
-    for (const group of groups) {
-      const amount = group.price_per_month || 0
-      if (amount <= 0) continue
+  const { data: groups, error } = await query
+  if (error) throw error
+  if (!groups || groups.length === 0) return 0
 
-      for (const member of group.group_members || []) {
-        const studentId = member.student_id
-        if (!studentId) continue
+  let createdCount = 0
+  for (const group of groups) {
+    const amount = group.price_per_month || 0
+    if (amount <= 0) continue
 
-        const { data: existing } = await supabase
-          .from('payments')
-          .select('id')
-          .eq('student_id', studentId)
-          .eq('group_id', group.id)
-          .eq('period_month', month)
-          .eq('period_year', year)
-          .maybeSingle()
+    for (const member of group.group_members || []) {
+      const studentId = member.student_id
+      if (!studentId) continue
 
-        if (!existing) {
-          await supabase.from('payments').insert({
-            student_id: studentId,
-            group_id: group.id,
-            teacher_id: group.teacher_id,
-            amount,
-            period_month: month,
-            period_year: year,
-            status: 'unpaid',
-          })
-        }
+      const { data: existing, error: existingErr } = await supabaseClient
+        .from('payments')
+        .select('id')
+        .eq('student_id', studentId)
+        .eq('group_id', group.id)
+        .eq('period_month', month)
+        .eq('period_year', year)
+        .maybeSingle()
+
+      if (existingErr) throw existingErr
+      if (!existing) {
+        const { error: insertErr } = await supabaseClient.from('payments').insert({
+          student_id: studentId,
+          group_id: group.id,
+          teacher_id: group.teacher_id,
+          amount,
+          period_month: month,
+          period_year: year,
+          status: 'unpaid',
+        })
+        if (insertErr && insertErr.code !== '23505') throw insertErr
+        if (!insertErr) createdCount++
       }
     }
-  } catch (err) {
-    console.error('ensureTeacherMonthlyPayments error:', err.message)
   }
+  return createdCount
 }
 
-export async function handleTeacherPayments(telegramUser, body) {
-  requireServiceSupabase()
-  const user = await requireUserRow(telegramUser)
-  await ensureTeacherMonthlyPayments(user.id)
+export async function handleTeacherGenerateMonthlyPayments(telegramUser, _body = {}, deps = {}) {
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
+  requireService()
+  const user = await getUser(telegramUser)
+
+  if (user.role !== 'teacher' && user.role !== 'admin') {
+    const err = new Error('Forbidden: Teacher or admin access required')
+    err.status = 403
+    throw err
+  }
+
+  const isAdmin = user.role === 'admin'
+  const centerId = isAdmin ? requireCenterId(user) : null
+  const createdCount = await ensureTeacherMonthlyPayments(isAdmin ? null : user.id, centerId, deps)
+  return { ok: true, createdCount }
+}
+
+export async function handleTeacherPayments(telegramUser, body = {}, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
+
+  requireService()
+  const user = await getUser(telegramUser)
+  const isAdmin = user.role === 'admin'
+  const centerId = isAdmin ? requireCenterId(user) : null
   const filter = body.filter || 'all'
 
-  let query = supabase
+  let query = supabaseClient
     .from('payments')
     .select(`
       id, student_id, teacher_id, group_id, amount, status, method,
@@ -308,9 +354,20 @@ export async function handleTeacherPayments(telegramUser, body) {
       student:users!payments_student_id_fkey(first_name, last_name, username),
       group:groups(name, subject)
     `)
-    .eq('teacher_id', user.id)
     .order('created_at', { ascending: false })
 
+  if (isAdmin) {
+    const { data: centerGroups, error: groupsError } = await supabaseClient
+      .from('groups')
+      .select('id')
+      .eq('center_id', centerId)
+    if (groupsError) throw groupsError
+    const groupIds = (centerGroups || []).map((g) => g.id)
+    if (!groupIds.length) return { ok: true, payments: [] }
+    query = query.in('group_id', groupIds)
+  } else {
+    query = query.eq('teacher_id', user.id)
+  }
   if (filter === 'paid') query = query.eq('status', 'paid')
   if (filter === 'unpaid') query = query.eq('status', 'unpaid')
 
@@ -366,8 +423,21 @@ export async function handleTeacherRemindDebtors(telegramUser, body = {}) {
       id, amount, student:users!payments_student_id_fkey(id, telegram_id, first_name, last_name, username, language),
       group:groups(name)
     `)
-    .eq('teacher_id', teacher.id)
     .eq('status', 'unpaid')
+
+  if (teacher.role === 'admin') {
+    const centerId = requireCenterId(teacher)
+    const { data: centerGroups, error: groupsError } = await supabase
+      .from('groups')
+      .select('id')
+      .eq('center_id', centerId)
+    if (groupsError) throw groupsError
+    const groupIds = (centerGroups || []).map((g) => g.id)
+    if (!groupIds.length) return { ok: true, sentCount: 0, failedCount: 0, failedStudents: [] }
+    query = query.in('group_id', groupIds)
+  } else {
+    query = query.eq('teacher_id', teacher.id)
+  }
 
   if (body?.month && body?.year) {
     query = query.eq('period_month', Number(body.month)).eq('period_year', Number(body.year))
@@ -429,18 +499,29 @@ export async function handleTeacherRemindStudent(telegramUser, body) {
 
   if (!paymentId) throw new Error('paymentId is required')
 
-  const { data: payment, error } = await supabase
+  let paymentQuery = supabase
     .from('payments')
     .select(`
-      id, amount, student:users!payments_student_id_fkey(id, telegram_id, first_name, last_name, username, language),
-      group:groups(name)
+      id, amount, group_id, student:users!payments_student_id_fkey(id, telegram_id, first_name, last_name, username, language),
+      group:groups(name, center_id)
     `)
     .eq('id', paymentId)
-    .eq('teacher_id', teacher.id)
-    .single()
 
+  if (teacher.role !== 'admin') {
+    paymentQuery = paymentQuery.eq('teacher_id', teacher.id)
+  }
+
+  const { data: payment, error } = await paymentQuery.single()
   if (error) throw error
   if (!payment) throw new Error('Payment not found')
+  if (teacher.role === 'admin') {
+    const centerId = requireCenterId(teacher)
+    if (payment.group?.center_id !== centerId) {
+      const err = new Error('Forbidden: payment belongs to another center')
+      err.status = 403
+      throw err
+    }
+  }
 
   const student = payment.student
   if (!student) throw new Error('Student not found')
@@ -473,43 +554,43 @@ export async function handleTeacherRemindStudent(telegramUser, body) {
 export async function handleTeacherAnalytics(telegramUser) {
   requireServiceSupabase()
   const user = await requireUserRow(telegramUser)
-
-  let isCenter = false
-  try {
-    const subscription = await checkTeacherSubscription(user.id)
-    isCenter = subscription?.plan?.slug === 'center'
-  } catch (e) {
-    console.error('[analytics] checkTeacherSubscription error:', e.message)
-  }
+  const isAdmin = user.role === 'admin'
+  const centerId = isAdmin ? requireCenterId(user) : user.center_id
+  const subscription = centerId ? await checkTeacherSubscription(centerId) : null
+  const isCenter = Boolean(subscription?.plan && ['pro', 'center'].includes(subscription.plan.slug)) || isAdmin
 
   // Determine date range (last 6 months)
   const now = new Date()
   const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1)
 
-  // 1. Revenue dynamics & Debtors
-  let payments = []
-  try {
-    const { data, error } = await supabase
-      .from('payments')
-      .select('amount, status, period_month, period_year, created_at, student_id, student:users!payments_student_id_fkey(first_name, last_name)')
-      .eq('teacher_id', user.id)
-    if (error) throw error
-    payments = data || []
-  } catch (e) {
-    console.error('[analytics] payments query error:', e.message)
-  }
-
-  // 2. Student dynamics (group members joined_at)
+  // 1. Groups strictly scoped to center (admin) or teacher
   let groupIds = []
   try {
-    const { data, error } = await supabase
-      .from('groups')
-      .select('id')
-      .eq('teacher_id', user.id)
+    let groupsQuery = supabase.from('groups').select('id')
+    if (isAdmin) groupsQuery = groupsQuery.eq('center_id', centerId)
+    else groupsQuery = groupsQuery.eq('teacher_id', user.id)
+    const { data, error } = await groupsQuery
     if (error) throw error
-    groupIds = (data || []).map(g => g.id)
+    groupIds = (data || []).map((g) => g.id)
   } catch (e) {
     console.error('[analytics] groups query error:', e.message)
+  }
+
+  // 2. Revenue dynamics & Debtors
+  let payments = []
+  if (groupIds.length || !isAdmin) {
+    try {
+      let paymentsQuery = supabase
+        .from('payments')
+        .select('amount, status, period_month, period_year, created_at, student_id, student:users!payments_student_id_fkey(first_name, last_name)')
+      if (isAdmin) paymentsQuery = paymentsQuery.in('group_id', groupIds)
+      else paymentsQuery = paymentsQuery.eq('teacher_id', user.id)
+      const { data, error } = await paymentsQuery
+      if (error) throw error
+      payments = data || []
+    } catch (e) {
+      console.error('[analytics] payments query error:', e.message)
+    }
   }
 
   let members = []
@@ -664,10 +745,15 @@ export async function handleTeacherAnalytics(telegramUser) {
   }
 }
 
-export async function handleTeacherSalary(telegramUser, body = {}) {
-  requireServiceSupabase()
-  await autoCompleteExpiredSessions(supabase)
-  const user = await requireUserRow(telegramUser)
+export async function handleTeacherSalary(telegramUser, body = {}, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
+  const autoComplete = deps.autoCompleteExpiredSessions || autoCompleteExpiredSessions
+
+  requireService()
+  await autoComplete(supabaseClient)
+  const user = await getUser(telegramUser)
 
   if (user.role !== 'teacher' && user.role !== 'admin') {
     const err = new Error('Forbidden: Teacher access required')
@@ -679,54 +765,20 @@ export async function handleTeacherSalary(telegramUser, body = {}) {
   const targetYear = Number(body.year) || now.getFullYear()
   const targetMonth = Number(body.month) || (now.getMonth() + 1)
 
-  const monthStart = new Date(targetYear, targetMonth - 1, 1).toISOString()
-  const monthEnd = new Date(targetYear, targetMonth, 0, 23, 59, 59, 999).toISOString()
+  const {
+    groups,
+    salaryType,
+    salaryRate,
+    lessonsCount,
+    totalRevenue,
+    calculatedAmount,
+  } = await calculateTeacherMonthlySalary(supabaseClient, {
+    teacher: user,
+    year: targetYear,
+    month: targetMonth,
+  })
 
-  // Find all groups belonging strictly to this teacher
-  const { data: groups, error: groupsError } = await supabase
-    .from('groups')
-    .select('id, name, subject')
-    .eq('teacher_id', user.id)
-
-  if (groupsError) throw groupsError
-  const groupIds = (groups || []).map(g => g.id)
-
-  let lessonsCount = 0
-  let totalRevenue = 0
-
-  if (groupIds.length > 0) {
-    const { count } = await supabase
-      .from('sessions')
-      .select('id', { count: 'exact', head: true })
-      .in('group_id', groupIds)
-      .eq('status', 'done')
-      .gte('scheduled_at', monthStart)
-      .lte('scheduled_at', monthEnd)
-
-    lessonsCount = count || 0
-
-    const { data: payments } = await supabase
-      .from('payments')
-      .select('amount')
-      .in('group_id', groupIds)
-      .eq('status', 'paid')
-      .eq('period_month', targetMonth)
-      .eq('period_year', targetYear)
-
-    totalRevenue = (payments || []).reduce((sum, p) => sum + (p.amount || 0), 0)
-  }
-
-  const rate = user.salary_rate || 0
-  const type = user.salary_type || 'fixed'
-  let calculatedAmount = 0
-
-  if (type === 'percent') {
-    calculatedAmount = Math.round(totalRevenue * (rate / 100))
-  } else {
-    calculatedAmount = lessonsCount * rate
-  }
-
-  const { data: payout } = await supabase
+  const { data: payout } = await supabaseClient
     .from('salary_payouts')
     .select('*')
     .eq('teacher_id', user.id)
@@ -738,13 +790,13 @@ export async function handleTeacherSalary(telegramUser, body = {}) {
     ok: true,
     month: targetMonth,
     year: targetYear,
-    salary_type: type,
-    salary_rate: rate,
+    salary_type: salaryType,
+    salary_rate: salaryRate,
     lessonsCount,
     totalRevenue,
     calculatedAmount,
     status: payout?.status || 'pending',
     paid_at: payout?.paid_at || null,
-    groups: groups || [],
+    groups,
   }
 }

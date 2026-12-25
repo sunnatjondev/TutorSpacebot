@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
-import { LogOut, ChevronRight, Bell, Globe, Crown, Shield, Activity, Wallet, FileText, Trash2, Moon, Sun, CreditCard } from 'lucide-react'
+import { useNavigate, useLocation } from 'react-router-dom'
+import { Bell, Globe, Trash2, Moon, Sun, CreditCard, ChevronRight } from 'lucide-react'
 import { useTheme } from '../../hooks/useTheme.jsx'
 import { BottomNav } from '../../components/layout/BottomNav'
 import { Avatar } from '../../components/ui/Avatar'
+import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { upsertTelegramUser, updateNotificationPreferences } from '../../hooks/api/auth'
@@ -27,9 +28,11 @@ export default function TeacherSettings() {
   const { theme, toggleTheme } = useTheme()
   const { t, lang, setLanguage, languages } = useI18n()
   const navigate = useNavigate()
+  const location = useLocation()
+  const isAdmin = location.pathname.startsWith('/admin')
   const queryClient = useQueryClient()
 
-  const { data: dbUser } = useQuery({
+  const { data: dbUser, isError: settingsError, error: settingsErr, refetch: refetchSettings, isFetching: fetchingSettings } = useQuery({
     queryKey: ['user-settings', user?.id],
     queryFn: () => upsertTelegramUser(),
     enabled: !!user?.id,
@@ -73,7 +76,16 @@ export default function TeacherSettings() {
         haptic?.success?.()
       } catch (err) {
         haptic?.error?.()
-        await showAlert('Xatolik yuz berdi: ' + err.message)
+        const msg = err?.message || ''
+        if (msg === 'center_owner_delete_requires_transfer_or_confirm') {
+          await showAlert(
+            lang === 'ru'
+              ? 'Вы владелец центра. Сначала передайте владение другому преподавателю или подтвердите удаление центра отдельным запросом.'
+              : "Siz markaz egasisiz. Avval boshqaga egalikni o'tkazing yoki markazni o'chirishni alohida tasdiqlang."
+          )
+        } else {
+          await showAlert('Xatolik yuz berdi: ' + msg)
+        }
       }
     }
   }
@@ -106,10 +118,17 @@ export default function TeacherSettings() {
           </div>
         </div>
 
+        {settingsError && (
+          <QueryErrorState compact error={settingsErr} onRetry={refetchSettings} retrying={fetchingSettings} />
+        )}
+
         {/* Subscription */}
-        <div 
+        <div
           className="m3-card space-y-2 active:scale-95 transition-transform cursor-pointer"
-          onClick={() => { haptic?.selection(); navigate('/teacher/subscription') }}
+          onClick={() => {
+            haptic?.selection()
+            navigate(isAdmin ? '/admin/subscription' : '/teacher/subscription')
+          }}
         >
           <div className="flex justify-between items-center">
             <p className="font-bold text-on-surface flex items-center gap-2">
@@ -120,7 +139,7 @@ export default function TeacherSettings() {
             </span>
           </div>
           <p className="text-sm text-on-surface-variant">
-            {lang === 'ru' ? 'Управление тарифом и оплата' : 'Ta\'rifni boshqarish va to\'lov'}
+            {lang === 'ru' ? 'Тариф, лимиты и ручная оплата' : "Tarif, limitlar va karta orqali to'lov"}
           </p>
         </div>
 
@@ -147,7 +166,7 @@ export default function TeacherSettings() {
           </p>
           <div className="flex gap-2">
             <button onClick={() => { if (theme !== 'light') { toggleTheme(); haptic?.selection() } }}
-              className={`chip flex-1 flex justify-center items-center gap-2 transition-all duration-200 ${
+              className={`chip flex-1 flex justify-center items-center gap-2 transition-colors duration-200 ${
                 theme === 'light'
                   ? 'bg-brand text-on-primary font-bold shadow-glow-sm scale-105'
                   : 'bg-surface-high text-on-surface-variant'
@@ -155,7 +174,7 @@ export default function TeacherSettings() {
               <Sun size={14} /> {lang === 'ru' ? 'Светлая' : 'Yorug\''}
             </button>
             <button onClick={() => { if (theme !== 'dark') { toggleTheme(); haptic?.selection() } }}
-              className={`chip flex-1 flex justify-center items-center gap-2 transition-all duration-200 ${
+              className={`chip flex-1 flex justify-center items-center gap-2 transition-colors duration-200 ${
                 theme === 'dark'
                   ? 'bg-brand text-on-primary font-bold shadow-glow-sm scale-105'
                   : 'bg-surface-high text-on-surface-variant'
@@ -173,7 +192,7 @@ export default function TeacherSettings() {
           <div className="flex gap-2">
             {languages.map(l => (
               <button key={l} onClick={() => { setLanguage(l); haptic?.selection() }}
-                className={`chip whitespace-nowrap transition-all duration-200 ${
+                className={`chip whitespace-nowrap transition-colors duration-200 ${
                   lang === l
                     ? 'bg-brand text-on-primary font-bold shadow-glow-sm scale-105'
                     : 'bg-surface-high text-on-surface-variant'
@@ -194,7 +213,7 @@ export default function TeacherSettings() {
         </div>
       </div>
       
-      <BottomNav role="teacher" />
+      <BottomNav role={isAdmin ? 'admin' : 'teacher'} />
     </div>
   )
 }

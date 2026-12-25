@@ -195,6 +195,10 @@ const uz = {
   "teacherSettings": {
     "title": "Sozlamalar",
     "syncedTelegram": "Telegram bilan sinxronlangan",
+    "currentPlan": "Joriy tarif: {plan}",
+    "freeTier": "Bepul",
+    "coTeachers": "Hamkasb o'qituvchilar",
+    "addTeacher": "O'qituvchi qo'shish",
     "notifications": "Bildirishnomalar",
     "lessonReminders": "Dars eslatmalari",
     "paymentAlerts": "To'lov xabarlari",

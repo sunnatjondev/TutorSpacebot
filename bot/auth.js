@@ -34,14 +34,21 @@ export function signSupabaseAppJwt(userRow) {
   }
 }
 
+function createAuthError(message, code) {
+  const err = new Error(message)
+  err.status = 401
+  err.code = code
+  return err
+}
+
 export function verifyTelegramInitData(initData) {
   if (typeof initData !== 'string' || !initData) {
-    throw new Error('Telegram initData is required')
+    throw createAuthError('Telegram initData is required', 'AUTH_MISSING')
   }
 
   const params = new URLSearchParams(initData)
   const hash = params.get('hash')
-  if (!hash) throw new Error('Telegram initData hash is missing')
+  if (!hash) throw createAuthError('Telegram initData hash is missing', 'AUTH_INVALID')
 
   params.delete('hash')
 
@@ -56,17 +63,22 @@ export function verifyTelegramInitData(initData) {
   const actual = Buffer.from(calculatedHash, 'hex')
 
   if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
-    throw new Error('Telegram initData hash is invalid')
+    throw createAuthError('Telegram initData hash is invalid', 'AUTH_INVALID')
   }
 
   const authDate = Number(params.get('auth_date') || 0)
   const nowSeconds = Math.floor(Date.now() / 1000)
   if (!authDate || (config.INIT_DATA_MAX_AGE_SECONDS > 0 && nowSeconds - authDate > config.INIT_DATA_MAX_AGE_SECONDS)) {
-    throw new Error('Telegram initData is expired')
+    throw createAuthError('Telegram initData is expired', 'AUTH_EXPIRED')
   }
 
-  const telegramUser = JSON.parse(params.get('user') || 'null')
-  if (!telegramUser?.id) throw new Error('Telegram user is missing')
+  let telegramUser = null
+  try {
+    telegramUser = JSON.parse(params.get('user') || 'null')
+  } catch {
+    throw createAuthError('Telegram user payload is invalid', 'AUTH_INVALID')
+  }
+  if (!telegramUser?.id) throw createAuthError('Telegram user is missing', 'AUTH_INVALID')
 
   const startParam = params.get('start_param')
   if (startParam) {

@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 import { Plus, Users, CalendarDays, Trash2 } from 'lucide-react'
 import { BottomNav } from '../../components/layout/BottomNav'
 import { Modal } from '../../components/ui/Modal'
 import { useTelegram } from '../../hooks/useTelegram'
+import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useI18n } from '../../i18n/index.jsx'
 import { useTeacherGroups, useCreateGroup, useDeleteGroup } from '../../hooks/api/useTeacher'
 
@@ -29,9 +30,9 @@ function CreateGroupModal({ onClose, onCreated, telegramId, haptic }) {
       haptic?.warning?.()
       let msg = err.message || "Guruh yaratishda xatolik yuz berdi. Qayta urinib ko'ring."
       if (err.message === 'plan_limit_reached') {
-        msg = "Ta'rif rejangizdagi limitga yetdingiz! Iltimos, obunangizni yangilang."
+        msg = "Tarif rejangizdagi guruhlar limitiga yetdingiz! Obunangizni yangilang."
       } else if (err.message === 'subscription_expired') {
-        msg = "Obuna muddati tugagan! Iltimos, obunangizni uzaytiring."
+        msg = "Obuna muddati tugagan! Obunangizni uzaytiring."
       }
       if (window.Telegram?.WebApp?.showPopup) {
         window.Telegram.WebApp.showPopup({
@@ -77,11 +78,14 @@ export default function TeacherGroups() {
   const { user, haptic, showConfirm } = useTelegram()
   const { t, lang } = useI18n()
   const navigate = useNavigate()
+  const location = useLocation()
+  const isAdmin = location.pathname.startsWith('/admin')
+  const groupsBasePath = isAdmin ? '/admin/groups' : '/teacher/groups'
   const [showCreate, setShowCreate] = useState(false)
   const [deletingId, setDeletingId] = useState(null)
 
   const telegramId = user?.id
-  const { data: groups, loading, refetch } = useTeacherGroups(telegramId)
+  const { data: groups, isLoading: loading, isError, error, refetch, isFetching } = useTeacherGroups(telegramId)
   const displayGroups = groups || []
 
   const deleteGroupMutation = useDeleteGroup()
@@ -131,6 +135,10 @@ export default function TeacherGroups() {
           </button>
         </div>
 
+        {isError && !groups && (
+          <QueryErrorState error={error} onRetry={refetch} retrying={isFetching} />
+        )}
+
         {loading && !displayGroups.length && (
           <div className="text-center text-on-surface-variant py-8">{t('common.loading')}</div>
         )}
@@ -144,21 +152,21 @@ export default function TeacherGroups() {
                 role="button"
                 tabIndex={0}
                 aria-label={group.name}
-                className={`m3-card w-full text-left stagger-item transition-all duration-200 relative focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                className={`m3-card w-full text-left stagger-item transition-colors duration-200 relative focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                   isOptimistic ? 'opacity-60 pointer-events-none' : 'active:scale-[0.98]'
                 }`}
                 style={{ animationDelay: `${index * 70}ms`, opacity: deletingId === group.id ? 0.5 : undefined }}
                 onClick={() => {
                   if (isOptimistic) return
                   haptic?.light()
-                  navigate(`/teacher/groups/${group.id}`)
+                  navigate(`${groupsBasePath}/${group.id}`)
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault()
                     if (isOptimistic) return
                     haptic?.light()
-                    navigate(`/teacher/groups/${group.id}`)
+                    navigate(`${groupsBasePath}/${group.id}`)
                   }
                 }}
               >
@@ -229,7 +237,7 @@ export default function TeacherGroups() {
         />
       </Modal>
 
-      <BottomNav role="teacher" />
+      <BottomNav role={isAdmin ? 'admin' : 'teacher'} />
     </div>
   )
 }

@@ -12,7 +12,7 @@ export async function runAutoBilling(bot, supabase, claimNotification) {
     let groupsQuery = supabase
       .from('groups')
       .select(`
-        id, name, teacher_id, billing_day, price_per_month,
+        id, name, teacher_id, center_id, billing_day, price_per_month,
         group_members (
           student:users!group_members_student_id_fkey(id, telegram_id, language, first_name, last_name)
         )
@@ -76,40 +76,43 @@ export async function runAutoBilling(bot, supabase, claimNotification) {
             bot.sendMessage(student.telegram_id, msg, { parse_mode: 'HTML' }).catch(() => {})
           }
 
-          // Notify parents
-          try {
-            const { data: parents } = await supabase
-              .from('parent_relations')
-              .select('parent:users!parent_id(telegram_id, language)')
-              .eq('student_id', student.id)
+          // Notify parents (strictly scoped to group's center)
+          if (group.center_id) {
+            try {
+              const { data: parents } = await supabase
+                .from('parent_relations')
+                .select('parent:users!parent_id(telegram_id, language)')
+                .eq('student_id', student.id)
+                .eq('center_id', group.center_id)
 
-            if (parents && parents.length > 0) {
-              const studentName = `${student.first_name || ''} ${student.last_name || ''}`.trim() || 'Talaba'
-              const groupName = escapeHtml(group.name)
-              const amountStr = amount.toLocaleString('ru-RU')
+              if (parents && parents.length > 0) {
+                const studentName = `${student.first_name || ''} ${student.last_name || ''}`.trim() || 'Talaba'
+                const groupName = escapeHtml(group.name)
+                const amountStr = amount.toLocaleString('ru-RU')
 
-              for (const p of parents) {
-                const parentUser = p.parent
-                if (parentUser?.telegram_id) {
-                  try {
-                    const claimedParent = await claimNotification(
-                      'parent_payment_alert',
-                      `${group.id}_${currentMonth}_${currentYear}_${student.id}`,
-                      parentUser.telegram_id
-                    )
-                    if (claimedParent) {
-                      const lang = parentUser.language || 'uz'
-                      const parentMsg = t(lang, 'parent_payment_alert', studentName, amountStr, groupName)
-                      await bot.sendMessage(parentUser.telegram_id, parentMsg, { parse_mode: 'HTML' })
+                for (const p of parents) {
+                  const parentUser = p.parent
+                  if (parentUser?.telegram_id) {
+                    try {
+                      const claimedParent = await claimNotification(
+                        'parent_payment_alert',
+                        `${group.id}_${currentMonth}_${currentYear}_${student.id}`,
+                        parentUser.telegram_id
+                      )
+                      if (claimedParent) {
+                        const lang = parentUser.language || 'uz'
+                        const parentMsg = t(lang, 'parent_payment_alert', studentName, amountStr, groupName)
+                        await bot.sendMessage(parentUser.telegram_id, parentMsg, { parse_mode: 'HTML' })
+                      }
+                    } catch (err) {
+                      console.error(`Failed to send payment alert to parent ${parentUser?.telegram_id}:`, err.message)
                     }
-                  } catch (err) {
-                    console.error(`Failed to send payment alert to parent ${parentUser?.telegram_id}:`, err.message)
                   }
                 }
               }
+            } catch (notifyErr) {
+              console.error('Failed to notify parents about auto billing:', notifyErr.message)
             }
-          } catch (notifyErr) {
-            console.error('Failed to notify parents about auto billing:', notifyErr.message)
           }
         }
       }
