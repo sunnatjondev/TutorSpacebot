@@ -1,10 +1,12 @@
-import { useMemo, useState, useEffect } from 'react'
+import { useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { GraduationCap, Smartphone, UserRound, UserRoundPlus } from 'lucide-react'
 import { useTelegram, useTelegramBackButton } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { useTeacherGroups } from '../../hooks/api/useTeacher'
-import { useCreateStudent } from '../../hooks/api/useGroups'
+import { useCreateStudent, useStudentClaimConflictCheck } from '../../hooks/api/useGroups'
+import { subscriptionErrorMessage } from '../../utils/subscriptionErrors'
+import { formatZonedDate } from '../../utils/timezone'
 import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { formatNumberWithSpaces, parseFormattedNumber } from '../../utils/currency'
 
@@ -15,9 +17,10 @@ export default function AddStudent() {
   const { t, lang } = useI18n()
   const { data: groups, isError: groupsError, error: groupsErr, refetch: refetchGroups, isFetching: fetchingGroups } = useTeacherGroups(user?.id)
   const createStudentMutation = useCreateStudent()
+  const conflictCheckMutation = useStudentClaimConflictCheck()
 
   const initialGroupId = location.state?.groupId || null
-  const availableGroups = groups || []
+  const availableGroups = useMemo(() => groups || [], [groups])
 
   useTelegramBackButton(() => navigate(-1))
 
@@ -26,20 +29,9 @@ export default function AddStudent() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
   const [claimLink, setClaimLink] = useState(null)
+  const [claimExpiresAt, setClaimExpiresAt] = useState(null)
+  const [conflictInfo, setConflictInfo] = useState(null)
   const [form, setForm] = useState({ name: '', contact: '', subject: '', rate: '', notes: '' })
-
-  useEffect(() => {
-    if (initialGroupId && availableGroups.length) {
-      const g = availableGroups.find((group) => group.id === initialGroupId)
-      if (g) {
-        setForm((f) => ({
-          ...f,
-          subject: f.subject || g.subject || '',
-          rate: f.rate || (g.price_per_month ? String(g.price_per_month) : ''),
-        }))
-      }
-    }
-  }, [initialGroupId, availableGroups])
 
   const canSubmit = useMemo(() => form.name.trim() && selectedGroupIds.length > 0, [form.name, selectedGroupIds])
 
@@ -84,8 +76,17 @@ export default function AddStudent() {
       })
 
       haptic?.success?.()
+      if (data?.student?.id) {
+        try {
+          const conflict = await conflictCheckMutation.mutateAsync({ studentId: data.student.id })
+          setConflictInfo(conflict)
+        } catch {
+          setConflictInfo(null)
+        }
+      }
       if (data?.claimLink) {
         setClaimLink(data.claimLink)
+        setClaimExpiresAt(data.claimExpiresAt || null)
       }
 
       const targetGroupId = initialGroupId || data?.primaryGroupId
@@ -99,15 +100,11 @@ export default function AddStudent() {
 
       navigate('/teacher/groups', { replace: true })
     } catch (err) {
-      let displayError = err.message || "Talabani saqlab bo'lmadi."
+      let displayError = err.message || t('errors.generic')
       if (err.message === 'plan_limit_reached') {
-        displayError = lang === 'ru'
-          ? 'Достигнут лимит учеников в вашем тарифе! Обновите подписку.'
-          : "Tarif rejangizdagi o'quvchilar limitiga yetdingiz! Obunangizni yangilang."
-      } else if (err.message === 'subscription_expired') {
-        displayError = lang === 'ru'
-          ? 'Срок подписки истёк! Продлите подписку, чтобы добавлять учеников.'
-          : "Obuna muddati tugagan! Yangi talaba qo'shish uchun obunangizni uzaytiring."
+        displayError = t('admin.planLimit')
+      } else if (err?.status === 402 || err?.code) {
+        displayError = subscriptionErrorMessage(err, t)
       }
       setError(displayError)
       haptic?.error?.()
@@ -126,7 +123,7 @@ export default function AddStudent() {
         <div className="space-y-4">
           <div>
             <label className="text-xs font-bold text-on-surface-variant block mb-1.5">
-              {lang === 'ru' ? 'Полное имя *' : 'To\'liq ismi *'}
+              {t('addStudent.fullNameLabel')}
             </label>
             <div className="relative">
               <UserRound size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-on-surface-variant" />
@@ -141,7 +138,7 @@ export default function AddStudent() {
 
           <div>
             <label className="text-xs font-bold text-on-surface-variant block mb-1.5">
-              {lang === 'ru' ? 'Контакты (Телефон или Telegram username)' : 'Aloqa (Telefon yoki Telegram username)'}
+              {t('addStudent.contactLabel')}
             </label>
             <div className="relative">
               <Smartphone size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-on-surface-variant" />
@@ -156,7 +153,7 @@ export default function AddStudent() {
 
           <div>
             <label className="text-xs font-bold text-on-surface-variant block mb-1.5">
-              {lang === 'ru' ? 'Предмет' : 'Fan'}
+              {t('addStudent.subjectLabel')}
             </label>
             <div className="relative">
               <GraduationCap size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-on-surface-variant" />
@@ -179,14 +176,27 @@ export default function AddStudent() {
         {claimLink && (
           <div className="rounded-xl border border-primary/40 bg-primary/10 px-4 py-3 space-y-2">
             <p className="text-sm font-semibold text-on-surface">
-              {lang === 'ru' ? 'Ссылка для привязки Telegram (одноразовая)' : 'Telegram bog\'lash havolasi (bir martalik)'}
+              {t('addStudent.claimTitle')}
             </p>
             <p className="text-xs text-on-surface-variant">
-              {lang === 'ru'
-                ? 'Отправьте ученику. По username/ID профиль не привязывается автоматически.'
-                : 'Talabaga yuboring. Username/ID orqali avtomatik bog\'lanmaydi.'}
+              {t('addStudent.claimHint')}
             </p>
             <code className="block text-xs break-all text-primary">{claimLink}</code>
+            {claimExpiresAt && (
+              <p className="text-[11px] text-on-surface-variant">
+                {t('groupDetail.claimTtl', { ttl: formatZonedDate(claimExpiresAt, lang, { day: 'numeric', month: 'short', year: 'numeric' }) })}
+              </p>
+            )}
+            {conflictInfo?.conflict && (
+              <p className="text-[11px] text-amber-600 dark:text-amber-300">
+                {t('groupDetail.conflictTitle')}: {(conflictInfo.reasons || []).map((reason) => {
+                  if (reason === 'already_linked') return t('groupDetail.reasonAlreadyLinked')
+                  if (reason === 'telegram_taken') return t('groupDetail.reasonTelegramTaken')
+                  if (reason === 'deactivated') return t('groupDetail.reasonDeactivated')
+                  return reason
+                }).join(', ')}
+              </p>
+            )}
             <button
               type="button"
               className="m3-btn-primary w-full mt-2"
@@ -195,7 +205,7 @@ export default function AddStudent() {
                 haptic?.success?.()
               }}
             >
-              {lang === 'ru' ? 'Скопировать' : 'Nusxa olish'}
+              {t('addStudent.copy')}
             </button>
           </div>
         )}
@@ -249,7 +259,7 @@ export default function AddStudent() {
         <div>
           <p className="font-semibold text-on-surface mb-0.5">{t('addStudent.billingDay')}</p>
           <p className="text-xs text-on-surface-variant/80 mb-3 leading-tight">
-            {lang === 'ru' ? 'В этот день месяца система автоматически сформирует счёт на оплату' : 'Har oyning ushbu kunida tizim avtomatik ravishda to\'lov hisobini shakllantiradi'}
+            {t('addStudent.billingHint')}
           </p>
           <div className="bg-surface-container rounded-[24px] grid grid-cols-7 gap-1 p-4 shadow-m3-elevation-1">
             {Array.from({ length: 31 }, (_, index) => index + 1).map((day) => (

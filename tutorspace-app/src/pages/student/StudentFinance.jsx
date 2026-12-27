@@ -4,6 +4,7 @@ import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
+import { formatZonedDate } from '../../utils/timezone'
 import { useStudentPayments } from '../../hooks/api/useStudent'
 
 export default function StudentFinance() {
@@ -19,8 +20,8 @@ export default function StudentFinance() {
   const grouped = displayPayments.reduce((acc, payment) => {
     const date = payment.created_at
     const month = date
-      ? new Date(date).toLocaleDateString(lang === 'ru' ? 'ru-RU' : 'uz-UZ', { month: 'long', year: 'numeric' })
-      : (lang === 'ru' ? 'Текущий период' : 'Hozirgi davr')
+      ? formatZonedDate(date, lang, { month: 'long', year: 'numeric' })
+      : t('studentFinance.currentPeriod')
 
     if (!acc[month]) acc[month] = []
     acc[month].push(payment)
@@ -33,7 +34,7 @@ export default function StudentFinance() {
         <div>
           <h1 className="m3-display-md text-on-surface">{t('studentFinance.title')}</h1>
           <p className="text-xs text-on-surface-variant mt-0.5">
-            {lang === 'ru' ? 'История оплат и текущий статус баланса' : 'To\'lovlar tarixi va hisob holati'}
+            {t('studentFinance.subtitle')}
           </p>
         </div>
 
@@ -77,10 +78,10 @@ export default function StudentFinance() {
             </div>
             <div>
               <p className="font-bold text-sm text-paid-green">
-                {lang === 'ru' ? 'Все занятия оплачены' : 'Barcha to\'lovlar amalga oshirilgan'}
+                {t('studentFinance.allPaid')}
               </p>
               <p className="text-[11px] text-on-surface-variant mt-0.5">
-                {lang === 'ru' ? 'Задолженностей по предметам нет' : 'Qarzdorliklar mavjud emas'}
+                {t('studentFinance.noDebt')}
               </p>
             </div>
           </div>
@@ -104,7 +105,7 @@ export default function StudentFinance() {
             <div className="m3-card text-center py-12 text-on-surface-variant space-y-2">
               <Wallet size={32} className="mx-auto text-on-surface-variant/40 mb-2" />
               <p className="text-sm font-medium">
-                {lang === 'ru' ? 'История оплат пока пуста' : 'To\'lovlar tarixi hozircha bo\'sh'}
+                {t('studentFinance.empty')}
               </p>
             </div>
           )}
@@ -116,10 +117,10 @@ export default function StudentFinance() {
               </p>
               <div className="m3-card space-y-0 !p-3">
                 {monthPayments.map((payment, index) => {
-                  const subjectName = payment.group?.name || payment.group?.subject || (lang === 'ru' ? 'Занятие' : 'Dars to\'lovi')
+                  const subjectName = payment.group?.name || payment.group?.subject || t('studentFinance.lessonPayment')
                   const isPaid = payment.status === 'paid'
                   const dateStr = payment.created_at
-                    ? new Date(payment.created_at).toLocaleDateString(lang === 'ru' ? 'ru-RU' : 'uz-UZ', { month: 'short', day: 'numeric' })
+                    ? formatZonedDate(payment.created_at, lang, { month: 'short', day: 'numeric' })
                     : '—'
 
                   return (

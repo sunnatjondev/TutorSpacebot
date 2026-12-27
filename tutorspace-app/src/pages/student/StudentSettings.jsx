@@ -10,6 +10,7 @@ import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { upsertTelegramUser, updateNotificationPreferences } from '../../hooks/api/auth'
 import { createParentInvite, deleteUserAccount } from '../../lib/backend'
+import { clearAccountStorage } from '../../utils/storage'
 
 function NotificationToggle({ value, onChange }) {
   return (
@@ -24,7 +25,7 @@ function NotificationToggle({ value, onChange }) {
 }
 
 export default function StudentSettings() {
-  const { user, haptic, tg, showConfirm, showAlert } = useTelegram()
+  const { user, haptic, showConfirm, showAlert } = useTelegram()
   const { t, lang, setLanguage, languages } = useI18n()
   const { theme, toggleTheme } = useTheme()
   const navigate = useNavigate()
@@ -61,20 +62,16 @@ export default function StudentSettings() {
 
   const handleDeleteAccount = async () => {
     haptic?.heavy?.()
-    const confirmText = lang === 'ru'
-      ? 'Вы уверены, что хотите НАВСЕГДА удалить свой аккаунт? Все ваши группы, студенты, уроки и платежи будут стерты безвозвратно.'
-      : 'Hisobingizni BUTUNLAY o\'chirib tashlamoqchimisiz? Barcha guruhlaringiz, talabalaringiz, darslaringiz va to\'lovlaringiz qayta tiklanmaydigan qilib o\'chiriladi.'
-
-    const confirmed = await showConfirm(confirmText)
+    const confirmed = await showConfirm(t('settings.deleteStudentConfirm'))
     if (confirmed) {
       try {
         await deleteUserAccount()
-        localStorage.clear()
+        clearAccountStorage()
         navigate('/', { replace: true })
         haptic?.success?.()
       } catch (err) {
         haptic?.error?.()
-        await showAlert('Xatolik yuz berdi: ' + err.message)
+        await showAlert(`${t('errors.generic')}: ${err.message}`)
       }
     }
   }
@@ -86,21 +83,13 @@ export default function StudentSettings() {
       const botUsername = import.meta.env.VITE_BOT_USERNAME || 'tutorspace_app_bot'
       await navigator.clipboard.writeText(`https://t.me/${botUsername}?start=parent_${token}`)
       haptic?.success?.()
-      const message = lang === 'ru'
-        ? '\u0421\u0441\u044b\u043b\u043a\u0430 \u0434\u043b\u044f \u0440\u043e\u0434\u0438\u0442\u0435\u043b\u044f \u0441\u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u043d\u0430. \u041e\u043d\u0430 \u0434\u0435\u0439\u0441\u0442\u0432\u0443\u0435\u0442 24 \u0447\u0430\u0441\u0430.'
-        : "Ota-ona uchun havola nusxalandi. U 24 soat amal qiladi."
-      if (tg?.showAlert) tg.showAlert(message)
-      else alert(message)
+      await showAlert(t('settings.parentInviteCopied'))
     } catch (error) {
       haptic?.error?.()
-      const message = error?.message || (lang === 'ru'
-        ? '\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u0441\u043e\u0437\u0434\u0430\u0442\u044c \u0441\u0441\u044b\u043b\u043a\u0443 \u0434\u043b\u044f \u0440\u043e\u0434\u0438\u0442\u0435\u043b\u044f.'
-        : "Ota-ona uchun havolani yaratib bolmadi.")
-      if (tg?.showAlert) tg.showAlert(message)
-      else alert(message)
+      await showAlert(error?.message || t('settings.parentInviteError'))
     }
   }
-  const fullName = [user?.first_name, user?.last_name].filter(Boolean).join(' ') || 'Talaba'
+  const fullName = [user?.first_name, user?.last_name].filter(Boolean).join(' ') || t('settings.studentFallback')
   const langLabels = { uz: 'UZ', ru: 'RU' }
 
 
@@ -146,7 +135,7 @@ export default function StudentSettings() {
         <div className="m3-card">
           <p className="font-bold text-on-surface mb-3 flex items-center gap-2">
             {theme === 'dark' ? <Moon size={16} className="text-primary" /> : <Sun size={16} className="text-primary" />} 
-            {lang === 'ru' ? 'Тема (Внешний вид)' : 'Mavzu (Tashqi ko\'rinish)'}
+            {t('settings.theme')}
           </p>
           <div className="flex gap-2">
             <button onClick={() => { if (theme !== 'light') { toggleTheme(); haptic?.selection() } }}
@@ -155,7 +144,7 @@ export default function StudentSettings() {
                   ? 'bg-brand text-on-primary font-bold shadow-glow-sm scale-105'
                   : 'bg-surface-high text-on-surface-variant'
               }`}>
-              <Sun size={14} /> {lang === 'ru' ? 'Светлая' : 'Yorug\''}
+              <Sun size={14} /> {t('settings.light')}
             </button>
             <button onClick={() => { if (theme !== 'dark') { toggleTheme(); haptic?.selection() } }}
               className={`chip flex-1 flex justify-center items-center gap-2 transition-colors duration-200 ${
@@ -163,7 +152,7 @@ export default function StudentSettings() {
                   ? 'bg-brand text-on-primary font-bold shadow-glow-sm scale-105'
                   : 'bg-surface-high text-on-surface-variant'
               }`}>
-              <Moon size={14} /> {lang === 'ru' ? 'Тёмная' : 'Qorong\'u'}
+              <Moon size={14} /> {t('settings.dark')}
             </button>
           </div>
         </div>
@@ -173,18 +162,16 @@ export default function StudentSettings() {
           <div className="m3-card space-y-3 border border-[#8b5cf6]/25">
             <p className="font-bold text-on-surface flex items-center gap-2">
               <Users size={16} className="text-primary" />
-              <span>{lang === 'ru' ? 'Связь с родителями' : 'Ota-onani ulash'}</span>
+              <span>{t('settings.parentLinkTitle')}</span>
             </p>
             <p className="text-xs text-on-surface-variant leading-relaxed">
-              {lang === 'ru'
-                ? 'Скопируйте эту ссылку и отправьте её родителям, чтобы они могли отслеживать ваши занятия, посещаемость и оплату.'
-                : 'Ota-onangizga ushbu havolani yuboring. Ular darslaringiz, davomatingiz va to\'lovlaringizni kuzatib borishlari mumkin bo\'ladi.'}
+              {t('settings.parentLinkHint')}
             </p>
             <button
               onClick={handleCopyParentInvite}
               className="w-full h-11 rounded-2xl bg-primary/10 hover:bg-primary/15 active:scale-95 text-primary text-xs font-bold flex items-center justify-center gap-2 transition-[transform,background-color,color,border-color,opacity] border border-[#8b5cf6]/25 dark:border-[#a855f7]/25"
             >
-              <span>{lang === 'ru' ? 'Скопировать ссылку для родителей' : 'Ota-ona uchun havolani nusxalash'}</span>
+              <span>{t('settings.copyParentLink')}</span>
             </button>
           </div>
         )}
@@ -214,7 +201,7 @@ export default function StudentSettings() {
             className="w-full h-14 rounded-2xl border border-red-500/30 bg-red-500/5 flex items-center justify-center gap-2 text-red-400 font-semibold text-base active:scale-95 transition-transform"
             onClick={handleDeleteAccount}
           >
-            <Trash2 size={18} /> {lang === 'ru' ? 'Удалить аккаунт' : 'Hisobni o\'chirish'}
+            <Trash2 size={18} /> {t('settings.deleteAccount')}
           </button>
         </div>
       </div>

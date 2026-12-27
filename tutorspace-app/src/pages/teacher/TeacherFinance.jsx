@@ -8,13 +8,25 @@ import { useTelegram } from '../../hooks/useTelegram'
 import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
-import { useTeacherPayments, useMarkPaymentPaid, useExportData } from '../../hooks/api/useTeacher'
+import { useTeacherPayments, useRecordPayment, useVoidPayment, useExportData } from '../../hooks/api/useTeacher'
 import { remindDebtors, remindStudent } from '../../lib/backend'
+import { subscriptionErrorMessage } from '../../utils/subscriptionErrors'
+import { formatZonedDate, getZonedNowParts, getZonedParts } from '../../utils/timezone'
 
-function MarkPaymentModal({ student, onClose, onPaid, t, haptic }) {
+function remainingBalance(payment) {
+  const invoice = Number(payment?.amount) || 0
+  const paid = Number(payment?.paid_amount) || (payment?.status === 'paid' ? invoice : 0)
+  return Math.max(invoice - paid, 0)
+}
+
+function MarkPaymentModal({ student, onClose, onPaid, t, lang, haptic, showAlert }) {
+  const remaining = remainingBalance(student)
   const [method, setMethod] = useState('cash')
-  const [amount, setAmount] = useState(student?.amount || 0)
+  const [amount, setAmount] = useState(String(remaining || student?.amount || 0))
+  const [note, setNote] = useState('')
+  const [voidReason, setVoidReason] = useState('')
   const [loading, setLoading] = useState(false)
+  const [voiding, setVoiding] = useState(false)
 
   const methods = [
     { key: 'cash', label: t('teacherFinance.cash') },
@@ -27,20 +39,53 @@ function MarkPaymentModal({ student, onClose, onPaid, t, haptic }) {
     : '?'
   const group = student?.group?.name || '—'
 
-  const markPaymentPaidMutation = useMarkPaymentPaid()
+  const recordPaymentMutation = useRecordPayment()
+  const voidPaymentMutation = useVoidPayment()
+  const canVoid = student?.status === 'paid' || student?.status === 'partial'
 
   const handleConfirm = async () => {
+    const parsed = Number(amount)
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      await showAlert(t('errors.generic'))
+      return
+    }
     setLoading(true)
     haptic?.medium()
     try {
-      await markPaymentPaidMutation.mutateAsync({ paymentId: student.id, method })
+      await recordPaymentMutation.mutateAsync({
+        paymentId: student.id,
+        amount: parsed,
+        method,
+        note,
+      })
       haptic?.success()
       onPaid()
       onClose()
     } catch (err) {
-      console.error(err)
+      haptic?.error()
+      await showAlert(subscriptionErrorMessage(err, t))
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleVoid = async () => {
+    if (voidReason.trim().length < 3) {
+      await showAlert(t('groupDetail.voidReasonHint'))
+      return
+    }
+    setVoiding(true)
+    haptic?.warning()
+    try {
+      await voidPaymentMutation.mutateAsync({ paymentId: student.id, reason: voidReason.trim() })
+      haptic?.success()
+      onPaid()
+      onClose()
+    } catch (err) {
+      haptic?.error()
+      await showAlert(subscriptionErrorMessage(err, t))
+    } finally {
+      setVoiding(false)
     }
   }
 
@@ -56,8 +101,10 @@ function MarkPaymentModal({ student, onClose, onPaid, t, haptic }) {
           </p>
         </div>
         <div className="text-right shrink-0">
-          <p className="text-xl font-extrabold text-debt-red">{formatUZS(student?.amount)}</p>
-          <p className="text-xs text-debt-red font-bold">{t('common.unpaid').toUpperCase()}</p>
+          <p className="text-xl font-extrabold text-debt-red">{formatUZS(remaining || student?.amount, false, lang)}</p>
+          <p className="text-xs text-debt-red font-bold">
+            {student?.status === 'partial' ? t('common.partial').toUpperCase() : t('common.unpaid').toUpperCase()}
+          </p>
         </div>
       </div>
 
@@ -96,9 +143,46 @@ function MarkPaymentModal({ student, onClose, onPaid, t, haptic }) {
         </div>
       </div>
 
-      <button onClick={handleConfirm} disabled={loading} className="m3-btn-filled mt-2">
-        <CheckCircle size={18} /> {loading ? t('groupDetail.saving') : t('teacherFinance.confirmPayment')}
-      </button>
+      <div>
+        <label className="text-sm font-semibold text-on-surface-variant mb-2 block">
+          {t('teacherFinance.note')}
+        </label>
+        <input
+          type="text"
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          className="m3-input"
+        />
+      </div>
+
+      {student?.status !== 'paid' && (
+        <button onClick={handleConfirm} disabled={loading} className="m3-btn-filled mt-2">
+          <CheckCircle size={18} /> {loading ? t('groupDetail.saving') : t('teacherFinance.confirmPayment')}
+        </button>
+      )}
+
+      {canVoid && (
+        <div className="space-y-2 pt-2">
+          <label className="text-sm font-semibold text-on-surface-variant block">
+            {t('teacherFinance.voidReason')}
+          </label>
+          <input
+            type="text"
+            value={voidReason}
+            onChange={(event) => setVoidReason(event.target.value)}
+            className="m3-input"
+            placeholder={t('groupDetail.voidReasonHint')}
+          />
+          <button
+            type="button"
+            onClick={handleVoid}
+            disabled={voiding}
+            className="w-full h-11 rounded-2xl border border-error/40 text-error font-bold text-sm"
+          >
+            {voiding ? t('groupDetail.saving') : t('teacherFinance.voidPayment')}
+          </button>
+        </div>
+      )}
     </div>
   )
 }
@@ -120,10 +204,10 @@ export default function TeacherFinance() {
   const { data: payments, isError, error, refetch, isFetching } = useTeacherPayments(telegramId, activeFilter)
   const exportData = useExportData()
 
-  const handleExport = async () => {
+  const handleExport = async (type = 'payments') => {
     haptic?.heavy?.()
     try {
-      const res = await exportData.mutateAsync({ type: 'payments' })
+      const res = await exportData.mutateAsync({ type })
       if (res?.data) {
         const binary = atob(res.data)
         const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0))
@@ -132,28 +216,29 @@ export default function TeacherFinance() {
         const url = URL.createObjectURL(blob)
         const link = document.createElement('a')
         link.href = url
-        link.setAttribute('download', res.filename || 'export.csv')
+        link.setAttribute('download', res.filename || `${type}.csv`)
         document.body.appendChild(link)
         link.click()
         document.body.removeChild(link)
         URL.revokeObjectURL(url)
         haptic?.success?.()
       }
-    } catch {
-      alert(lang === 'ru' ? 'Ошибка экспорта' : 'Eksport xatosi')
+    } catch (err) {
+      await showAlert(err?.message || t('teacherFinance.exportError'))
     }
   }
 
-  const now = new Date()
-  const currentMonth = now.getMonth() + 1
-  const currentYear = now.getFullYear()
+  const now = getZonedNowParts()
+  const currentMonth = now.month
+  const currentYear = now.year
   const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1
   const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear
 
   // Client-side filter by month with robust parsing and fallback to created_at
   const displayPayments = (payments || []).filter((payment) => {
-    const pMonth = Number(payment.period_month) || (payment.created_at ? new Date(payment.created_at).getMonth() + 1 : null)
-    const pYear = Number(payment.period_year) || (payment.created_at ? new Date(payment.created_at).getFullYear() : null)
+    const created = payment.created_at ? getZonedParts(payment.created_at) : null
+    const pMonth = Number(payment.period_month) || created?.month || null
+    const pYear = Number(payment.period_year) || created?.year || null
 
     if (monthFilter === 'current') {
       return pMonth === currentMonth && pYear === currentYear
@@ -191,7 +276,7 @@ export default function TeacherFinance() {
       const res = await remindDebtors(payload)
       setRemindResult(res)
     } catch {
-      alert(lang === 'ru' ? 'Ошибка при отправке напоминаний' : 'Eslatma yuborishda xatolik yuz berdi')
+      await showAlert(t('errors.generic'))
     } finally {
       setReminding(false)
     }
@@ -206,32 +291,24 @@ export default function TeacherFinance() {
     try {
       const res = await remindStudent(payment.id)
       if (res.sent) {
-        await showAlert(
-          lang === 'ru' ? 'Напоминание успешно отправлено через бот!' : 'Eslatma bot orqali muvaffaqiyatli yuborildi!'
-        )
+        await showAlert(t('teacherFinance.remindSent'))
         setSelectedPayment(null)
       } else {
         if (student.username) {
           const ok = await showConfirm(
-            lang === 'ru'
-              ? `У студента не зарегистрирован чат с ботом. Открыть личный чат с @${student.username.replace(/^@/, '')}?`
-              : `Talaba bot bilan suhbatni boshlamagan. @${student.username.replace(/^@/, '')} bilan shaxsiy chatni ochishni xohlaysizmi?`
+            t('teacherFinance.remindNoChat', { username: student.username.replace(/^@/, '') })
           )
           if (ok) openTelegramLink(`https://t.me/${student.username.replace(/^@/, '')}`)
         } else {
           navigator.clipboard.writeText(res.text).then(() => {
-            showAlert(
-              lang === 'ru'
-                ? `Бот не может написать студенту (нет активного чата), и у него нет юзернейма. Текст напоминания скопирован в буфер обмена:\n\n"${res.text}"`
-                : `Bot talabaga yoza olmaydi (faol chat yo'q) va talabada username ham yo'q. Eslatma matni buferga nusxalandi:\n\n"${res.text}"`
-            )
+            showAlert(t('teacherFinance.remindCopied', { text: res.text }))
           }).catch(() => {
             showAlert(`Eslatma:\n\n"${res.text}"`)
           })
         }
       }
     } catch {
-      alert(lang === 'ru' ? 'Ошибка при отправке' : 'Yuborishda xatolik yuz berdi')
+      await showAlert(t('errors.generic'))
     } finally {
       setSendingReminder(false)
     }
@@ -252,22 +329,32 @@ export default function TeacherFinance() {
             <h1 className="m3-display-md">{t('teacherFinance.title')}</h1>
             <p className="text-on-surface-variant text-sm">{t('teacherFinance.subtitle')}</p>
           </div>
-          <button 
-            onClick={handleExport}
-            disabled={exportData.isPending}
-            className="shrink-0 whitespace-nowrap bg-surface-high/70 border border-[#8b5cf6]/30 text-on-surface hover:border-[#8b5cf6]/50 px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
-          >
-            <Download size={14} className="text-primary" /> 
-            <span>{exportData.isPending ? (lang === 'ru' ? 'Экспорт...' : 'Eksport...') : 'Excel'}</span>
-          </button>
+          <div className="flex flex-col items-end gap-1.5">
+            <button 
+              onClick={() => handleExport('payments')}
+              disabled={exportData.isPending}
+              className="shrink-0 whitespace-nowrap bg-surface-high/70 border border-[#8b5cf6]/30 text-on-surface hover:border-[#8b5cf6]/50 px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
+            >
+              <Download size={14} className="text-primary" /> 
+              <span>{exportData.isPending ? t('common.loading') : t('teacherFinance.exportPayments')}</span>
+            </button>
+            <div className="flex gap-1">
+              <button type="button" disabled={exportData.isPending} onClick={() => handleExport('students')} className="text-[10px] font-bold text-primary">
+                {t('teacherFinance.exportStudents')}
+              </button>
+              <button type="button" disabled={exportData.isPending} onClick={() => handleExport('attendance')} className="text-[10px] font-bold text-primary">
+                {t('teacherFinance.exportAttendance')}
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* Month filter chips */}
         <div className="flex gap-2 mb-4">
           {[
-            { key: 'current', label: lang === 'ru' ? 'Этот месяц' : 'Shu oy' },
-            { key: 'prev', label: lang === 'ru' ? 'Прошлый' : 'O\'tgan oy' },
-            { key: 'all', label: lang === 'ru' ? 'Все' : 'Barchasi' }
+            { key: 'current', label: t('teacherFinance.thisMonth') },
+            { key: 'prev', label: t('teacherFinance.prevMonth') },
+            { key: 'all', label: t('teacherFinance.allPeriods') }
           ].map((item) => (
             <button
               key={item.key}
@@ -286,12 +373,12 @@ export default function TeacherFinance() {
         {/* Summary cards — clean, minimal */}
         <div className="grid grid-cols-2 gap-3 mb-4">
           <div className="m3-card p-4 flex flex-col justify-between h-24">
-            <p className="text-[10px] uppercase font-semibold text-on-surface-variant tracking-wider">{lang === 'ru' ? 'Получено' : 'Keltirilgan'}</p>
-            <p className="text-xl font-bold text-paid-green">{formatUZS(totalEarned, true)}</p>
+            <p className="text-[10px] uppercase font-semibold text-on-surface-variant tracking-wider">{t('teacherFinance.received')}</p>
+            <p className="text-xl font-bold text-paid-green">{formatUZS(totalEarned, true, lang)}</p>
           </div>
           <div className="m3-card p-4 flex flex-col justify-between h-24">
-            <p className="text-[10px] uppercase font-semibold text-on-surface-variant tracking-wider">{lang === 'ru' ? 'Долги' : 'Qarzdorlik'}</p>
-            <p className="text-xl font-bold text-debt-red">{formatUZS(totalUnpaid, true)}</p>
+            <p className="text-[10px] uppercase font-semibold text-on-surface-variant tracking-wider">{t('teacherFinance.debts')}</p>
+            <p className="text-xl font-bold text-debt-red">{formatUZS(totalUnpaid, true, lang)}</p>
           </div>
         </div>
 
@@ -306,14 +393,14 @@ export default function TeacherFinance() {
               <Bell size={16} />
               <span>
                 {reminding 
-                  ? (lang === 'ru' ? 'Отправка...' : 'Yuborilmoqda...') 
-                  : (lang === 'ru' ? `Напомнить должникам (${unpaidPaymentsCount})` : `Qarzdorlarga eslatish (${unpaidPaymentsCount})`)}
+                  ? t('common.sending')
+                  : t('teacherFinance.remindDebtors', { count: unpaidPaymentsCount })}
               </span>
             </button>
           ) : (
             <div className="w-full h-10 mb-4 rounded-2xl bg-paid-green/10 border border-paid-green/20 text-paid-green font-semibold text-xs flex items-center justify-center gap-1.5">
               <CheckCircle size={14} />
-              <span>{lang === 'ru' ? 'Все оплаты получены' : "Barcha to'lovlar qabul qilingan"}</span>
+              <span>{t('teacherFinance.allPaid')}</span>
             </div>
           )
         )}
@@ -365,7 +452,7 @@ export default function TeacherFinance() {
                   </p>
                 </div>
                 <div className="text-right shrink-0">
-                  <p className="font-extrabold text-on-surface text-sm">{formatUZS(payment.amount)}</p>
+                  <p className="font-extrabold text-on-surface text-sm">{formatUZS(payment.amount, false, lang)}</p>
                   {payment.status === 'paid' && <span className="badge-paid text-[10px]">✓ {t('common.paid')}</span>}
                   {payment.status === 'unpaid' && (
                     <span className="badge-unpaid text-[10px] flex items-center gap-0.5">
@@ -378,17 +465,17 @@ export default function TeacherFinance() {
                 </div>
               </div>
 
-              {(payment.status === 'unpaid' || payment.status === 'partial') && (
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => {
-                      haptic?.light()
-                      setSelectedPayment(payment)
-                    }}
-                    className="m3-btn-sm-tonal flex-1"
-                  >
-                    {t('common.details')}
-                  </button>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => {
+                    haptic?.light()
+                    setSelectedPayment(payment)
+                  }}
+                  className="m3-btn-sm-tonal flex-1"
+                >
+                  {t('common.details')}
+                </button>
+                {(payment.status === 'unpaid' || payment.status === 'partial') && (
                   <button
                     onClick={() => {
                       haptic?.medium()
@@ -398,8 +485,19 @@ export default function TeacherFinance() {
                   >
                     ✓ {t('teacherFinance.markPaid')}
                   </button>
-                </div>
-              )}
+                )}
+                {(payment.status === 'paid' || payment.status === 'partial') && (
+                  <button
+                    onClick={() => {
+                      haptic?.medium()
+                      setMarkStudent(payment)
+                    }}
+                    className="m3-btn-sm-tonal flex-1"
+                  >
+                    {t('teacherFinance.voidPayment')}
+                  </button>
+                )}
+              </div>
             </div>
           ))}
 
@@ -414,7 +512,7 @@ export default function TeacherFinance() {
                   }}
                   className="text-xs font-bold text-primary underline"
                 >
-                  {lang === 'ru' ? 'Показать все периоды' : 'Barcha davrlarni ko\'rish'}
+                  {t('teacherFinance.showAllPeriods')}
                 </button>
               )}
             </div>
@@ -443,18 +541,18 @@ export default function TeacherFinance() {
               </div>
               <div className="flex justify-between text-sm">
                 <span className="text-on-surface-variant">{t('teacherFinance.amountLabel')}:</span>
-                <span className="font-semibold text-brand">{formatUZS(selectedPayment.amount)}</span>
+                <span className="font-semibold text-brand">{formatUZS(selectedPayment.amount, false, lang)}</span>
               </div>
               <div className="flex justify-between text-sm">
                 <span className="text-on-surface-variant">{t('teacherFinance.statusLabel')}:</span>
                 <span className={`font-semibold ${selectedPayment.status === 'paid' ? 'text-paid-green' : 'text-debt-red'}`}>
-                  {selectedPayment.status === 'paid' ? t('common.paid') : t('common.unpaid')}
+                  {selectedPayment.status === 'paid' ? t('common.paid') : selectedPayment.status === 'partial' ? t('common.partial') : t('common.unpaid')}
                 </span>
               </div>
               <div className="flex justify-between text-sm">
                 <span className="text-on-surface-variant">{t('teacherFinance.dateLabel')}:</span>
                 <span className="font-semibold text-xs">
-                  {new Date(selectedPayment.created_at).toLocaleDateString(lang === 'ru' ? 'ru-RU' : 'uz-UZ', { day: 'numeric', month: 'long', year: 'numeric' })}
+                  {formatZonedDate(selectedPayment.created_at, lang, { day: 'numeric', month: 'long', year: 'numeric' })}
                 </span>
               </div>
             </div>
@@ -467,7 +565,7 @@ export default function TeacherFinance() {
                   className="m3-btn-filled flex-1 gap-1.5"
                 >
                   <Bell size={15} />
-                  <span>{sendingReminder ? (lang === 'ru' ? 'Отправка...' : 'Yuborilmoqda...') : t('common.remind')}</span>
+                  <span>{sendingReminder ? t('common.sending') : t('common.remind')}</span>
                 </button>
               </div>
             )}
@@ -481,16 +579,18 @@ export default function TeacherFinance() {
           onClose={() => setMarkStudent(null)}
           onPaid={refetch}
           t={t}
+          lang={lang}
           haptic={haptic}
+          showAlert={showAlert}
         />
       </Modal>
 
-      <Modal isOpen={!!remindResult} onClose={() => setRemindResult(null)} title={lang === 'ru' ? 'Результат напоминания' : 'Eslatmalar natijasi'}>
+      <Modal isOpen={!!remindResult} onClose={() => setRemindResult(null)} title={t('teacherFinance.remindResult')}>
         {remindResult && (
           <div className="space-y-4">
             <div className="bg-surface-container rounded-2xl p-4 text-center">
               <p className="text-xs font-semibold text-on-surface-variant mb-1">
-                {lang === 'ru' ? 'Отправлено автоматически через бот' : 'Bot orqali avtomatik yuborildi'}
+                {t('teacherFinance.remindSentAuto')}
               </p>
               <p className="text-3xl font-extrabold text-paid-green">{remindResult.sentCount}</p>
             </div>
@@ -498,24 +598,24 @@ export default function TeacherFinance() {
             {remindResult.failedStudents?.length > 0 && (
               <div className="space-y-3">
                 <p className="text-xs font-bold text-error px-1">
-                  {lang === 'ru' ? 'Не удалось отправить напрямую (скопируйте текст):' : 'To\'g\'ridan-to\'g\'ri yuborib bo\'lmadi (nusxalash):'}
+                  {t('teacherFinance.remindFailed')}
                 </p>
                 <div className="space-y-2 max-h-60 overflow-y-auto">
                   {remindResult.failedStudents.map(student => (
                     <div key={student.id} className="bg-surface-high p-3 rounded-xl flex items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <p className="font-bold text-sm text-on-surface truncate">{student.name}</p>
-                        <p className="text-xs text-on-surface-variant font-serif">{formatUZS(student.amount)}</p>
+                        <p className="text-xs text-on-surface-variant font-serif">{formatUZS(student.amount, false, lang)}</p>
                       </div>
                       <button 
                         onClick={() => {
                           haptic?.selection()
                           navigator.clipboard.writeText(student.text)
-                          alert(lang === 'ru' ? 'Текст скопирован!' : 'Xabar matni nusxalandi!')
+                          showAlert(t('common.copied'))
                         }}
                         className="bg-brand/20 text-primary font-bold text-xs px-3 py-1.5 rounded-lg active:scale-95 transition-transform whitespace-nowrap"
                       >
-                        {lang === 'ru' ? 'Копировать' : 'Nusxalash'}
+                        {t('common.copy')}
                       </button>
                     </div>
                   ))}

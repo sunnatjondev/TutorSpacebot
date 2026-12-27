@@ -1,6 +1,7 @@
-import { useEffect, useId } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { X } from 'lucide-react'
 import { useTelegramBackHandler } from '../../hooks/useTelegram'
+import { useI18n } from '../../i18n/index.jsx'
 
 export function Modal({
   isOpen,
@@ -11,9 +12,14 @@ export function Modal({
   showHandle = true,
 }) {
   const titleId = useId()
+  const { t } = useI18n()
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
 
   useTelegramBackHandler(() => {
-    onClose?.()
+    onCloseRef.current?.()
   }, isOpen)
 
   useEffect(() => {
@@ -21,14 +27,14 @@ export function Modal({
     const prevOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     const onKeyDown = (event) => {
-      if (event.key === 'Escape') onClose?.()
+      if (event.key === 'Escape') onCloseRef.current?.()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => {
       document.body.style.overflow = prevOverflow
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [isOpen, onClose])
+  }, [isOpen])
 
   if (!isOpen) return null
 
@@ -60,7 +66,7 @@ export function Modal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Yopish / Закрыть"
+            aria-label={t('modal.close')}
             className="m3-btn-icon"
           >
             <X size={20} />

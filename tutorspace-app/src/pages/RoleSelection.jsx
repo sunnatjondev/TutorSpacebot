@@ -8,40 +8,40 @@ import { LS_ROLE_KEY, LS_TG_ID_KEY } from '../lib/constants'
 
 export default function RoleSelection() {
   const navigate = useNavigate()
-  const { user, haptic, tg } = useTelegram()
-  const { lang } = useI18n()
+  const { user, haptic, showAlert } = useTelegram()
+  const { t } = useI18n()
   const [selectedRole, setSelectedRole] = useState('admin')
   const [centerName, setCenterName] = useState('')
   const [saving, setSaving] = useState(false)
 
-  const displayName = user?.first_name || 'User'
+  const displayName = user?.first_name || t('role.userFallback')
 
   const roles = [
     {
       id: 'admin',
-      title: lang === 'ru' ? 'Учебный центр (Владелец)' : "O'quv markazi (Egasi)",
-      desc: lang === 'ru' ? 'Свой кабинет, учителя, кабинеты, касса и подписка' : "Alohida markaz, o'qituvchilar, xonalar, kassa va obuna",
+      title: t('role.adminTitle'),
+      desc: t('role.adminDesc'),
       icon: Building2,
       targetPath: '/admin/home',
     },
     {
       id: 'teacher',
-      title: lang === 'ru' ? 'Репетитор / Преподаватель' : "Repetitor / O'qituvchi",
-      desc: lang === 'ru' ? 'Личные группы, расписание, посещаемость и оплаты' : "Shaxsiy guruhlar, jadval, davomat va to'lovlar",
+      title: t('role.teacherTitle'),
+      desc: t('role.teacherDesc'),
       icon: GraduationCap,
       targetPath: '/teacher/home',
     },
     {
       id: 'student',
-      title: lang === 'ru' ? 'Ученик' : "O'quvchi",
-      desc: lang === 'ru' ? 'Мое расписание, домашние задания и баланс' : "Mening dars jadvalim, vazifalar va to'lovlarim",
+      title: t('role.studentTitle'),
+      desc: t('role.studentDesc'),
       icon: User,
       targetPath: '/student/home',
     },
     {
       id: 'parent',
-      title: lang === 'ru' ? 'Родитель' : 'Ota-ona',
-      desc: lang === 'ru' ? 'Посещаемость, задания и оплаты ребенка' : "Farzandingiz davomati, vazifalari va to'lovlari",
+      title: t('role.parentTitle'),
+      desc: t('role.parentDesc'),
       icon: Users,
       targetPath: '/parent/home',
     },
@@ -61,12 +61,8 @@ export default function RoleSelection() {
       } catch (error) {
         console.warn('[Auth] Supabase role save:', error)
         haptic?.error()
-        const message = error?.message || (lang === 'ru' ? 'Ошибка входа' : "Tizimga kirib bo'lmadi")
-        if (tg?.showAlert) {
-          tg.showAlert(message)
-        } else {
-          alert(message)
-        }
+        const message = error?.message || t('role.loginError')
+        await showAlert(message)
         setSaving(false)
         return
       }
@@ -85,15 +81,13 @@ export default function RoleSelection() {
       {/* Top Welcome */}
       <div className="pt-6">
         <p className="text-xs font-bold uppercase tracking-wider text-brand">
-          {lang === 'ru' ? `Привет, ${displayName}!` : `Salom, ${displayName}!`}
+          {t('role.hello', { name: displayName })}
         </p>
         <h1 className="mt-1 text-2xl font-extrabold text-on-surface tracking-tight">
-          {lang === 'ru' ? 'Выберите вашу роль' : 'Tizimdagi rolingizni tanlang'}
+          {t('role.chooseRole')}
         </h1>
         <p className="mt-1.5 text-xs text-on-surface-variant">
-          {lang === 'ru'
-            ? 'Выберите назначение для настройки рабочего пространства'
-            : 'O\'quv markazida ishlash uchun mos bo\'limni tanlang'}
+          {t('role.chooseHint')}
         </p>
 
         {/* Roles list */}
@@ -135,21 +129,19 @@ export default function RoleSelection() {
           <div className="mt-5">
             <label className="mb-1.5 block text-xs font-bold text-on-surface-variant">
               {selectedRole === 'admin'
-                ? (lang === 'ru' ? 'Название учебного центра' : "O'quv markazingiz nomi")
-                : (lang === 'ru' ? 'Название рабочего пространства (необязательно)' : 'Ish joyingiz nomi (ixtiyoriy)')}
+                ? t('role.centerName')
+                : t('role.workspaceName')}
             </label>
             <input
               className="m3-input"
               value={centerName}
               onChange={(e) => setCenterName(e.target.value)}
               placeholder={selectedRole === 'admin'
-                ? (lang === 'ru' ? 'Например: Smart Academy' : 'Masalan: Smart Academy')
-                : (lang === 'ru' ? `Например: ${displayName} Tutor` : `Masalan: ${displayName} Tutor`)}
+                ? t('role.centerPlaceholder')
+                : t('role.workspacePlaceholder', { name: displayName })}
             />
             <p className="mt-1.5 text-[11px] text-on-surface-variant">
-              {lang === 'ru'
-                ? '14 дней бесплатного пробного периода. Данные полностью изолированы от других центров.'
-                : "14 kun bepul sinov davri. Ma'lumotlaringiz boshqa markazlardan to'liq ajratiladi."}
+              {t('role.trialHint')}
             </p>
           </div>
         )}
@@ -162,7 +154,7 @@ export default function RoleSelection() {
           disabled={saving}
           className="m3-btn-filled w-full py-4 rounded-full flex items-center justify-center gap-2 active:scale-95 transition-transform shadow-md"
         >
-          <span>{saving ? (lang === 'ru' ? 'Загрузка...' : 'Yuklanmoqda...') : (lang === 'ru' ? 'Продолжить' : 'Davom etish')}</span>
+          <span>{saving ? t('role.loading') : t('role.continue')}</span>
           {!saving && <ArrowRight size={18} />}
         </button>
       </div>

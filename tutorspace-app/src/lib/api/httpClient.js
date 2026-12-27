@@ -1,6 +1,16 @@
 // @ts-check
 import { getTelegramInitData, isRealTelegram } from '../telegram/bridge.js'
 import { AuthError, notifyAuthError } from './types.js'
+import uz from '../../i18n/uz.js'
+import ru from '../../i18n/ru.js'
+
+function currentDict() {
+  try {
+    return localStorage.getItem('tutorspace_lang') === 'ru' ? ru : uz
+  } catch {
+    return uz
+  }
+}
 
 /**
  * @typedef {import('./types.js').ApiClient} ApiClient
@@ -48,10 +58,10 @@ async function requestBackend(path, payload = {}) {
     })
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
-      throw new Error('Server javob bermadi (Request timeout). Qayta urinib ko\'ring.', { cause: error })
+      throw new Error(currentDict().errors.timeout, { cause: error })
     }
     if (error instanceof Error && error.name === 'TypeError') {
-      throw new Error(`Tarmoq xatosi yoki server ishlamayapti (Network Error). Backend: ${backendUrl}`, { cause: error })
+      throw new Error(`${currentDict().errors.network} Backend: ${backendUrl}`, { cause: error })
     }
     throw error
   } finally {
@@ -81,14 +91,14 @@ async function requestBackend(path, payload = {}) {
   }
   if (response.status === 404) {
     const notFoundErr = /** @type {Error & { status?: number }} */ (
-      new Error("Backend yangilanmagan. TutorSpacebackend ni deploy qiling va qayta urinib ko'ring.")
+      new Error(currentDict().errors.backendOutdated)
     )
     notFoundErr.status = 404
     throw notFoundErr
   }
   if (!response.ok || data?.ok === false) {
     const err = /** @type {Error & { status?: number, code?: string }} */ (
-      new Error(data?.error || `Backend request failed (${response.status})`)
+      new Error(data?.error || currentDict().errors.requestFailed.replace('{status}', String(response.status)))
     )
     err.status = response.status
     if (data?.code) err.code = data.code
@@ -208,8 +218,24 @@ export const httpClient = {
   markPaymentPaid({ paymentId, method, note }) {
     return requestBackend('/api/payments/mark-paid', { paymentId, method, note })
   },
+  recordPayment({ paymentId, amount, method, note }) {
+    const payload = { paymentId, method, note }
+    if (amount !== undefined && amount !== null && amount !== '') payload.amount = amount
+    return requestBackend('/api/payments/record', payload)
+  },
+  voidPayment({ paymentId, reason }) {
+    return requestBackend('/api/payments/void', { paymentId, reason })
+  },
   createPayment({ studentId, groupId, teacherId, amount, month, year }) {
     return requestBackend('/api/payments/create', { studentId, groupId, teacherId, amount, month, year })
+  },
+  unlinkStudent({ studentId }) {
+    return requestBackend('/api/students/unlink', { studentId })
+  },
+  checkStudentClaimConflict({ studentId, telegramId }) {
+    const payload = { studentId }
+    if (telegramId !== undefined && telegramId !== null && telegramId !== '') payload.telegramId = telegramId
+    return requestBackend('/api/students/claim/conflict-check', payload)
   },
 
   fetchStudentDashboard(studentId) {

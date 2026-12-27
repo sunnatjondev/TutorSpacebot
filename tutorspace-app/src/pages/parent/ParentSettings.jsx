@@ -6,34 +6,31 @@ import { Avatar } from '../../components/ui/Avatar'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { deleteUserAccount } from '../../lib/backend'
+import { clearAccountStorage } from '../../utils/storage'
 
 export default function ParentSettings() {
-  const { user, haptic, tg, showConfirm, showAlert } = useTelegram()
+  const { user, haptic, showConfirm, showAlert } = useTelegram()
   const { t, lang, setLanguage, languages } = useI18n()
   const { theme, toggleTheme } = useTheme()
   const navigate = useNavigate()
 
   const handleDeleteAccount = async () => {
     haptic?.heavy?.()
-    const confirmText = lang === 'ru' 
-      ? 'Вы уверены, что хотите НАВСЕГДА удалить свой родительский аккаунт? Связи с вашими детьми будут стерты.'
-      : 'Hisobingizni o\'chirib tashlamoqchimisiz? Farzandlaringiz bilan aloqalar o\'chirib yuboriladi.'
-      
-    const confirmed = await showConfirm(confirmText)
+    const confirmed = await showConfirm(t('settings.deleteParentConfirm'))
     if (confirmed) {
       try {
         await deleteUserAccount()
-        localStorage.clear()
+        clearAccountStorage()
         navigate('/', { replace: true })
         haptic?.success?.()
       } catch (err) {
         haptic?.error?.()
-        await showAlert('Xatolik yuz berdi: ' + err.message)
+        await showAlert(`${t('errors.generic')}: ${err.message}`)
       }
     }
   }
 
-  const fullName = [user?.first_name, user?.last_name].filter(Boolean).join(' ') || 'Ata-ona / Родитель'
+  const fullName = [user?.first_name, user?.last_name].filter(Boolean).join(' ') || t('settings.parentRole')
   const langLabels = { uz: 'UZ', ru: 'RU' }
 
   return (
@@ -52,7 +49,7 @@ export default function ParentSettings() {
             <p className="m3-title-lg">{fullName}</p>
             <span className="inline-flex items-center gap-1.5 text-[11px] mt-2 bg-primary/10 text-primary border border-[#8b5cf6]/25 dark:border-[#a855f7]/25 px-3 py-0.5 rounded-full font-bold">
               <Users size={12} />
-              <span>{lang === 'ru' ? 'Родитель' : 'Ota-ona'}</span>
+              <span>{t('settings.parentRole')}</span>
             </span>
             <p className="text-on-surface-variant text-xs mt-2">{t('teacherSettings.syncedTelegram')}</p>
           </div>
@@ -62,7 +59,7 @@ export default function ParentSettings() {
         <div className="m3-card">
           <p className="font-bold text-on-surface mb-3 flex items-center gap-2">
             {theme === 'dark' ? <Moon size={16} className="text-primary" /> : <Sun size={16} className="text-primary" />} 
-            {lang === 'ru' ? 'Тема (Внешний вид)' : 'Mavzu (Tashqi ko\'rinish)'}
+            {t('settings.theme')}
           </p>
           <div className="flex gap-2">
             <button onClick={() => { if (theme !== 'light') { toggleTheme(); haptic?.selection() } }}
@@ -71,7 +68,7 @@ export default function ParentSettings() {
                   ? 'bg-brand text-on-primary font-bold shadow-glow-sm scale-105'
                   : 'bg-surface-high text-on-surface-variant'
               }`}>
-              <Sun size={14} /> {lang === 'ru' ? 'Светлая' : 'Yorug\''}
+              <Sun size={14} /> {t('settings.light')}
             </button>
             <button onClick={() => { if (theme !== 'dark') { toggleTheme(); haptic?.selection() } }}
               className={`chip flex-1 flex justify-center items-center gap-2 transition-colors duration-200 ${
@@ -79,7 +76,7 @@ export default function ParentSettings() {
                   ? 'bg-brand text-on-primary font-bold shadow-glow-sm scale-105'
                   : 'bg-surface-high text-on-surface-variant'
               }`}>
-              <Moon size={14} /> {lang === 'ru' ? 'Тёмная' : 'Qorong\'u'}
+              <Moon size={14} /> {t('settings.dark')}
             </button>
           </div>
         </div>
@@ -109,7 +106,7 @@ export default function ParentSettings() {
             className="w-full h-14 rounded-2xl border border-red-500/30 bg-red-500/5 flex items-center justify-center gap-2 text-red-400 font-semibold text-base active:scale-95 transition-transform"
             onClick={handleDeleteAccount}
           >
-            <Trash2 size={18} /> {lang === 'ru' ? 'Удалить аккаунт' : 'Hisobni o\'chirish'}
+            <Trash2 size={18} /> {t('settings.deleteAccount')}
           </button>
         </div>
       </div>

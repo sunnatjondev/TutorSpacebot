@@ -4,13 +4,15 @@ import { upsertTelegramUser } from '../hooks/api/auth'
 import { useTelegram } from '../hooks/useTelegram'
 import { isBackendConfigured } from '../lib/backend'
 import { LS_ROLE_KEY, LS_TG_ID_KEY } from '../lib/constants'
+import { useI18n } from '../i18n/index.jsx'
 
 function RouteLoading() {
+  const { t } = useI18n()
   return (
     <div className="min-h-screen bg-surface-lowest flex items-center justify-center">
       <div className="flex flex-col items-center gap-5">
         <div className="h-10 w-10 rounded-full border-[3px] border-surface-container-highest border-t-brand animate-spin" />
-        <p className="m3-label text-on-surface-variant font-medium animate-pulse">Yuklanmoqda...</p>
+        <p className="m3-label text-on-surface-variant font-medium animate-pulse">{t('auth.loading')}</p>
       </div>
     </div>
   )
@@ -35,14 +37,6 @@ export default function RouteGuard({ role, children }) {
 
       const allowedRoles = roleKey ? roleKey.split(',') : []
 
-      // Fast path to avoid API calls on every page transition
-      const savedRole = localStorage.getItem(LS_ROLE_KEY)
-      const savedTgId = localStorage.getItem(LS_TG_ID_KEY)
-      if (allowedRoles.includes(savedRole) && savedTgId === String(user.id)) {
-        setStatus('allowed')
-        return
-      }
-
       try {
         const dbUser = await upsertTelegramUser(user)
         if (cancelled) return
@@ -54,6 +48,8 @@ export default function RouteGuard({ role, children }) {
           return
         }
 
+        localStorage.removeItem(LS_ROLE_KEY)
+        localStorage.removeItem(LS_TG_ID_KEY)
         setStatus('denied')
       } catch (error) {
         console.warn('[RouteGuard] role check failed:', error)
@@ -61,14 +57,16 @@ export default function RouteGuard({ role, children }) {
         if (error?.status === 401 || error?.name === 'AuthError') {
           localStorage.removeItem(LS_ROLE_KEY)
           localStorage.removeItem(LS_TG_ID_KEY)
+          if (!cancelled) setStatus('denied')
           return
         }
 
-        // Fallback to localStorage if backend is not available
         if (!isBackendConfigured) {
           const cachedRole = localStorage.getItem(LS_ROLE_KEY)
           const cachedTgId = localStorage.getItem(LS_TG_ID_KEY)
-          setStatus(allowedRoles.includes(cachedRole) && cachedTgId === String(user.id) ? 'allowed' : 'denied')
+          if (!cancelled) {
+            setStatus(allowedRoles.includes(cachedRole) && cachedTgId === String(user.id) ? 'allowed' : 'denied')
+          }
           return
         }
 

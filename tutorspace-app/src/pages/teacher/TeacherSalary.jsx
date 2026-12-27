@@ -1,27 +1,23 @@
 import { useState } from 'react'
 import {
   Coins,
-  Calendar,
-  CheckCircle2,
-  Clock,
   Layers,
-  ChevronRight,
-  TrendingUp,
 } from 'lucide-react'
 import { BottomNav } from '../../components/layout/BottomNav'
 import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
+import { getZonedMonthLabel, getZonedNowParts } from '../../utils/timezone'
 import { useTeacherSalary } from '../../hooks/api/useTeacher'
 
 export default function TeacherSalary() {
   const { user, haptic } = useTelegram()
-  const { lang } = useI18n()
+  const { t, lang } = useI18n()
 
-  const now = new Date()
-  const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1)
-  const [selectedYear, setSelectedYear] = useState(now.getFullYear())
+  const now = getZonedNowParts()
+  const [selectedMonth, setSelectedMonth] = useState(now.month)
+  const [selectedYear, setSelectedYear] = useState(now.year)
 
   const { data, isLoading, isError, error, refetch, isFetching } = useTeacherSalary(user?.id, selectedMonth, selectedYear)
 
@@ -40,7 +36,7 @@ export default function TeacherSalary() {
         <div className="flex flex-col items-center gap-5">
           <div className="h-10 w-10 rounded-full border-[3px] border-surface-container-highest border-t-brand animate-spin" />
           <p className="m3-label text-on-surface-variant font-medium animate-pulse">
-            {lang === 'ru' ? 'Загрузка данных о зарплате...' : 'Maosh hisob-kitobi yuklanmoqda...'}
+            {t('salary.loading')}
           </p>
         </div>
       </div>
@@ -54,8 +50,10 @@ export default function TeacherSalary() {
     totalRevenue = 0,
     calculatedAmount = 0,
     status = 'pending',
-    paid_at = null,
     groups = [],
+    earnedNow = calculatedAmount,
+    pendingPotential = 0,
+    unpaidInvoiceCount = 0,
   } = data || {}
 
   const isPaid = status === 'paid'
@@ -71,10 +69,10 @@ export default function TeacherSalary() {
             </div>
             <div>
               <h1 className="text-lg font-bold text-on-surface">
-                {lang === 'ru' ? 'Моя Зарплата' : 'Mening Maoshim'}
+                {t('salary.title')}
               </h1>
               <p className="text-xs text-on-surface-variant">
-                {lang === 'ru' ? 'Прозрачный расчет от центра' : 'O\'quv markazidagi oylik daromad'}
+                {t('salary.subtitle')}
               </p>
             </div>
           </div>
@@ -91,7 +89,7 @@ export default function TeacherSalary() {
             >
               {[...Array(12)].map((_, i) => (
                 <option key={i + 1} value={i + 1}>
-                  {new Date(selectedYear, i, 1).toLocaleString(lang === 'ru' ? 'ru' : 'uz', { month: 'short' })}
+                  {getZonedMonthLabel(i + 1, lang, 'short')}
                 </option>
               ))}
             </select>
@@ -103,7 +101,7 @@ export default function TeacherSalary() {
               }}
               className="rounded-lg border border-outline-variant/60 bg-surface px-2 py-1 text-xs font-bold text-on-surface"
             >
-              {[now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map((yr) => (
+              {[now.year - 1, now.year, now.year + 1].map((yr) => (
                 <option key={yr} value={yr}>{yr}</option>
               ))}
             </select>
@@ -116,7 +114,7 @@ export default function TeacherSalary() {
         <section className="rounded-3xl border border-brand/20 bg-gradient-to-br from-brand/10 to-brand/5 p-6 shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-on-surface-variant">
-              {lang === 'ru' ? 'Начислено за месяц' : 'Ushbu oy uchun hisoblandi'}
+              {t('salary.accrued')}
             </span>
             <span
               className={`rounded-full px-3 py-1 text-xs font-bold ${
@@ -125,46 +123,57 @@ export default function TeacherSalary() {
                   : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
               }`}
             >
-              {isPaid
-                ? (lang === 'ru' ? 'Выплачено' : 'To\'langan')
-                : (lang === 'ru' ? 'В обработке' : 'Kutilmoqda')}
+              {isPaid ? t('salary.paid') : t('salary.pending')}
             </span>
           </div>
 
           <p className="mt-4 text-3xl font-extrabold tracking-tight text-on-surface">
-            {formatUZS(calculatedAmount)}
+            {formatUZS(calculatedAmount, false, lang)}
           </p>
 
           <p className="mt-2 text-xs text-on-surface-variant">
             {salary_type === 'percent'
-              ? (lang === 'ru'
-                ? `Ставка: ${salary_rate}% от собранных платежей (${formatUZS(totalRevenue)})`
-                : `Stavka: yig'ilgan to'lovlardan ${salary_rate}% (Jami: ${formatUZS(totalRevenue)})`)
-              : (lang === 'ru'
-                ? `Ставка: ${formatUZS(salary_rate)} за проведенный урок`
-                : `Stavka: har bir o'tilgan dars uchun ${formatUZS(salary_rate)}`)}
+              ? t('salary.percentHint', { rate: salary_rate, total: formatUZS(totalRevenue, false, lang) })
+              : t('salary.fixedHint', { rate: formatUZS(salary_rate, false, lang) })}
           </p>
+
+          {salary_type === 'percent' && (
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              <div className="rounded-2xl bg-surface/70 p-3">
+                <p className="text-[10px] font-semibold text-on-surface-variant">{t('salary.earnedNow')}</p>
+                <p className="mt-1 text-sm font-extrabold text-on-surface">{formatUZS(earnedNow, true, lang)}</p>
+              </div>
+              <div className="rounded-2xl bg-surface/70 p-3">
+                <p className="text-[10px] font-semibold text-on-surface-variant">{t('salary.pendingPotential')}</p>
+                <p className="mt-1 text-sm font-extrabold text-on-surface">{formatUZS(pendingPotential, true, lang)}</p>
+              </div>
+              <div className="rounded-2xl bg-surface/70 p-3">
+                <p className="text-[10px] font-semibold text-on-surface-variant">{t('salary.unpaidInvoices')}</p>
+                <p className="mt-1 text-sm font-extrabold text-on-surface">{unpaidInvoiceCount}</p>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* Detailed Metrics */}
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-2xl border border-outline-variant/40 bg-surface-container-low p-4 shadow-sm">
             <p className="text-xs text-on-surface-variant">
-              {lang === 'ru' ? 'Проведено уроков' : 'O\'tilgan darslar'}
+              {t('salary.lessons')}
             </p>
             <p className="mt-1 text-2xl font-extrabold text-on-surface">{lessonsCount}</p>
             <p className="text-[11px] text-on-surface-variant mt-0.5">
-              {lang === 'ru' ? 'в этом месяце' : 'bu oy hisobida'}
+              {t('salary.thisMonth')}
             </p>
           </div>
 
           <div className="rounded-2xl border border-outline-variant/40 bg-surface-container-low p-4 shadow-sm">
             <p className="text-xs text-on-surface-variant">
-              {lang === 'ru' ? 'Мои активные группы' : 'Mening guruhlarim'}
+              {t('salary.groups')}
             </p>
             <p className="mt-1 text-2xl font-extrabold text-on-surface">{groups.length}</p>
             <p className="text-[11px] text-on-surface-variant mt-0.5">
-              {lang === 'ru' ? 'в центре' : 'markaz tizimida'}
+              {t('salary.inCenter')}
             </p>
           </div>
         </div>
@@ -172,12 +181,12 @@ export default function TeacherSalary() {
         {/* Groups List */}
         <section className="space-y-3">
           <h2 className="text-sm font-bold uppercase tracking-wider text-on-surface-variant">
-            {lang === 'ru' ? 'Мои группы' : 'Mening guruhlarim'}
+            {t('salary.groups')}
           </h2>
 
           {groups.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-outline-variant/60 p-6 text-center text-on-surface-variant text-xs">
-              {lang === 'ru' ? 'Вам пока не назначены группы' : 'Sizga hali guruh biriktirilmagan'}
+              {t('salary.noGroups')}
             </div>
           ) : (
             <div className="space-y-2">

@@ -6,6 +6,8 @@ import { ThemeProvider } from './hooks/useTheme.jsx'
 import { SnackbarProvider } from './components/ui/m3/Snackbar.jsx'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import './index.css'
+import uz from './i18n/uz'
+import ru from './i18n/ru'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -35,20 +37,28 @@ class ErrorBoundary extends React.Component {
   }
   render() {
     if (this.state.hasError) {
+      const lang = (() => {
+        try {
+          return localStorage.getItem('tutorspace_lang') || 'uz'
+        } catch {
+          return 'uz'
+        }
+      })()
+      const dict = lang === 'ru' ? ru : uz
       return (
         <div
           className="min-h-screen bg-surface-lowest text-on-surface flex flex-col items-center justify-center px-6 text-center gap-4"
         >
-          <h2 className="m3-title-lg">Ошибка приложения</h2>
+          <h2 className="m3-title-lg">{dict.errors.boundaryTitle}</h2>
           <p className="text-m3-body-md text-on-surface-variant">
-            Xatolik yuz berdi. Ilovani qayta yuklang.
+            {dict.errors.boundaryBody}
           </p>
           <button
             type="button"
             className="m3-btn-filled"
             onClick={() => window.location.reload()}
           >
-            Qayta yuklash
+            {dict.errors.reload}
           </button>
         </div>
       )

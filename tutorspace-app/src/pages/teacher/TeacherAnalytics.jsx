@@ -1,4 +1,3 @@
-import React from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useTelegram, useTelegramBackButton } from '../../hooks/useTelegram'
 import { useTeacherAnalytics } from '../../hooks/api/useTeacher'
@@ -8,7 +7,7 @@ import { TrendingUp, Users, CalendarDays, AlertTriangle, CheckCircle2, Sparkles 
 
 export default function TeacherAnalytics() {
   const { user } = useTelegram()
-  const { lang } = useI18n()
+  const { t, lang } = useI18n()
   const navigate = useNavigate()
   const location = useLocation()
   const isAdmin = location.pathname.startsWith('/admin')
@@ -29,7 +28,7 @@ export default function TeacherAnalytics() {
     return (
       <div className="p-6 text-center space-y-3">
         <p className="text-error font-semibold">
-          {lang === 'ru' ? 'Ошибка загрузки аналитики' : "Analitikani yuklashda xatolik"}
+          {t('teacherAnalytics.loadError')}
         </p>
         {error?.message && (
           <p className="text-xs text-on-surface-variant bg-surface-container p-3 rounded-xl break-all">
@@ -40,7 +39,7 @@ export default function TeacherAnalytics() {
           onClick={() => refetch()} 
           className="bg-brand text-on-brand px-5 py-2 rounded-full text-sm font-medium"
         >
-          {lang === 'ru' ? 'Повторить' : 'Qayta urinish'}
+          {t('common.retry')}
         </button>
       </div>
     )
@@ -48,26 +47,30 @@ export default function TeacherAnalytics() {
 
   const { revenueData = [], studentData = [], attendanceByDay = {}, topDebtors = [] } = analytics
 
-  const monthNamesRu = ['Янв', 'Фев', 'Мар', 'Апр', 'Май', 'Июн', 'Июл', 'Авг', 'Сен', 'Окт', 'Ноя', 'Дек']
-  const monthNamesUz = ['Yan', 'Fev', 'Mar', 'Apr', 'May', 'Iyun', 'Iyul', 'Avg', 'Sen', 'Okt', 'Noy', 'Dek']
   const getMonthLabel = (mStr) => {
-    const idx = parseInt(mStr, 10) - 1
-    if (idx < 0 || idx > 11) return mStr
-    return lang === 'ru' ? monthNamesRu[idx] : monthNamesUz[idx]
+    const idx = parseInt(mStr, 10)
+    if (idx < 1 || idx > 12) return mStr
+    return t(`teacherAnalytics.monthsShort.${idx}`)
   }
 
   const maxRevenue = Math.max(...(revenueData || []).map(d => Math.max(d.earned, d.expected)), 1)
   const maxStudents = Math.max(...(studentData || []).map(d => d.newStudents), 1)
-  
-  const daysOfWeek = lang === 'ru' 
-    ? ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб']
-    : ['Ya', 'Du', 'Se', 'Ch', 'Pa', 'Ju', 'Sh']
+
+  const daysOfWeek = [
+    t('days.SUN'),
+    t('days.MON'),
+    t('days.TUE'),
+    t('days.WED'),
+    t('days.THU'),
+    t('days.FRI'),
+    t('days.SAT'),
+  ]
 
   return (
     <div className="pb-24 animate-fade-in">
       <div className="p-4 pt-6 flex items-center justify-between">
         <h1 className="text-2xl font-bold text-on-surface">
-          {lang === 'ru' ? 'Аналитика' : "Analitika"}
+          {t('teacherAnalytics.title')}
         </h1>
       </div>
 
@@ -77,7 +80,7 @@ export default function TeacherAnalytics() {
           <div className="flex items-center gap-2 mb-4">
             <TrendingUp className="w-5 h-5 text-brand" />
             <h2 className="text-lg font-bold text-on-surface">
-              {lang === 'ru' ? 'Динамика выручки' : "Daromad dinamikasi"}
+              {t('teacherAnalytics.revenue')}
             </h2>
           </div>
           
@@ -125,11 +128,11 @@ export default function TeacherAnalytics() {
           <div className="flex justify-center gap-6 mt-4 text-xs font-medium">
             <div className="flex items-center gap-2">
               <div className="w-2.5 h-2.5 bg-brand rounded-full shrink-0" />
-              <span className="text-on-surface-variant">{lang === 'ru' ? 'Оплачено' : 'To\'langan'}</span>
+              <span className="text-on-surface-variant">{t('teacherAnalytics.paid')}</span>
             </div>
             <div className="flex items-center gap-2">
               <div className="w-2.5 h-2.5 bg-[#E2DCE7] dark:bg-[#36343B] rounded-full shrink-0" />
-              <span className="text-on-surface-variant">{lang === 'ru' ? 'Ожидается' : 'Kutilmoqda'}</span>
+              <span className="text-on-surface-variant">{t('teacherAnalytics.expected')}</span>
             </div>
           </div>
         </div>
@@ -143,13 +146,13 @@ export default function TeacherAnalytics() {
               <CheckCircle2 className="w-5 h-5 text-paid-green" />
             )}
             <h2 className="text-lg font-bold text-on-surface">
-              {lang === 'ru' ? 'Топ должников' : "Top qarzdorlar"}
+              {t('teacherAnalytics.topDebtors')}
             </h2>
           </div>
 
           {!topDebtors || topDebtors.length === 0 ? (
             <div className="text-center py-6 text-on-surface-variant text-sm font-medium flex items-center justify-center gap-1.5">
-              {lang === 'ru' ? 'Нет должников' : "Qarzdorlar yo'q"}
+              {t('teacherAnalytics.noDebtors')}
               <Sparkles className="w-4 h-4 text-amber-400" />
             </div>
           ) : (
@@ -162,16 +165,16 @@ export default function TeacherAnalytics() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-bold text-on-surface truncate">
-                        {d.name || (lang === 'ru' ? 'Студент' : 'Talaba')}
+                        {d.name || t('teacherAnalytics.studentFallback')}
                       </p>
                       <p className="text-xs text-error font-medium mt-0.5">
-                        {d.months || 1} {lang === 'ru' ? 'мес. долга' : "oy qarzdor"}
+                        {t('teacherAnalytics.monthsDebt', { count: d.months || 1 })}
                       </p>
                     </div>
                   </div>
                   <div className="text-right shrink-0 ml-2">
                     <p className="text-sm font-extrabold text-error">
-                      -{formatUZS(d.debt)}
+                      -{formatUZS(d.debt, false, lang)}
                     </p>
                   </div>
                 </div>
@@ -186,7 +189,7 @@ export default function TeacherAnalytics() {
                 <div className="flex items-center gap-2">
                   <Users className="w-5 h-5 text-brand" />
                   <h2 className="text-lg font-bold text-on-surface">
-                    {lang === 'ru' ? 'Прирост учеников' : "O'quvchilar o'sishi"}
+                    {t('teacherAnalytics.studentGrowth')}
                   </h2>
                 </div>
                 {(() => {
@@ -194,7 +197,7 @@ export default function TeacherAnalytics() {
                   return (
                     <span className="text-xs font-bold text-emerald-500 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-full flex items-center gap-1">
                       <Sparkles size={12} />
-                      +{totalNew} {lang === 'ru' ? 'всего' : 'jami'}
+                      {t('teacherAnalytics.totalNew', { count: totalNew })}
                     </span>
                   )
                 })()}
@@ -330,7 +333,7 @@ export default function TeacherAnalytics() {
               <div className="flex items-center gap-2 mb-4">
                 <CalendarDays className="w-5 h-5 text-[#8b5cf6]" />
                 <h2 className="text-lg font-bold text-on-surface">
-                  {lang === 'ru' ? 'Посещаемость по дням' : "Kunlar bo'yicha davomat"}
+                  {t('teacherAnalytics.attendanceByDay')}
                 </h2>
               </div>
               

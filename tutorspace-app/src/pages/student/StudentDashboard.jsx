@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { BookOpen, Wallet, CheckCircle2, Circle, AlertTriangle, CalendarDays, Clock, ChevronRight, CheckCircle, Sparkles } from 'lucide-react'
+import { CheckCircle2, Circle, AlertTriangle, Clock, ChevronRight, CheckCircle, Sparkles } from 'lucide-react'
 import { BottomNav } from '../../components/layout/BottomNav'
 import { Avatar } from '../../components/ui/Avatar'
 import { Modal } from '../../components/ui/Modal'
@@ -7,6 +7,7 @@ import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
+import { formatZonedDate, formatZonedTime } from '../../utils/timezone'
 import { useNavigate } from 'react-router-dom'
 import { useStudentDashboard, useStudentHomework, useMarkHomeworkDone } from '../../hooks/api/useStudent'
 
@@ -14,10 +15,10 @@ export default function StudentDashboard() {
   const { user, haptic } = useTelegram()
   const { t, lang } = useI18n()
   const telegramId = user?.id
-  const firstName = user?.first_name || (lang === 'ru' ? 'Ученик' : 'Talaba')
+  const firstName = user?.first_name || t('studentHome.fallbackName')
 
   const navigate = useNavigate()
-  const { data: dash, isLoading: loadingDash, isError: dashError, error: dashErr, refetch: refetchDash, isFetching: fetchingDash } = useStudentDashboard(telegramId)
+  const { data: dash, isError: dashError, error: dashErr, refetch: refetchDash, isFetching: fetchingDash } = useStudentDashboard(telegramId)
   const { data: homeworkRows, isError: hwError, error: hwErr, refetch: refetchHomework, isFetching: fetchingHw } = useStudentHomework(telegramId)
   const [localDone, setLocalDone] = useState({})
   const [showAllTasks, setShowAllTasks] = useState(false)
@@ -31,11 +32,11 @@ export default function StudentDashboard() {
 
   const homework = (homeworkRows || []).map((submission) => ({
     id: submission.id,
-    subject: submission.homework?.group?.subject || submission.homework?.group?.name || 'Boshqa',
+    subject: submission.homework?.group?.subject || submission.homework?.group?.name || t('studentHome.otherSubject'),
     title: submission.homework?.title || '-',
     description: submission.homework?.description || '',
     due: submission.homework?.due_at
-      ? new Date(submission.homework.due_at).toLocaleDateString(lang === 'ru' ? 'ru-RU' : 'uz-UZ', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+      ? `${formatZonedDate(submission.homework.due_at, lang, { month: 'short', day: 'numeric' })} ${formatZonedTime(submission.homework.due_at, lang)}`
       : '—',
     overdue: submission.homework?.due_at && new Date(submission.homework.due_at) < new Date(),
     done: localDone[submission.id] ?? (submission.status === 'done' || submission.status === 'graded'),
@@ -69,7 +70,7 @@ export default function StudentDashboard() {
         {/* Compact 1-line Header */}
         <div className="mb-2 animate-slide-down py-1">
           <h1 className="text-xl font-bold text-on-surface flex items-center gap-2">
-            {lang === 'ru' ? `Привет, ${firstName}` : `Salom, ${firstName}`}
+            {t('studentHome.hello', { name: firstName })}
             <Sparkles size={18} className="text-amber-400 fill-amber-400/20" />
           </h1>
         </div>
@@ -103,7 +104,7 @@ export default function StudentDashboard() {
               <span className="rounded-full bg-surface-high px-2.5 py-0.5 text-xs font-semibold text-on-surface flex items-center gap-1">
                 <Clock size={12} className="text-primary" />
                 <span>
-                  {new Date(nextLesson.scheduled_at).toLocaleTimeString(lang === 'ru' ? 'ru-RU' : 'uz-UZ', { hour: '2-digit', minute: '2-digit' })}
+                  {formatZonedTime(nextLesson.scheduled_at, lang)}
                 </span>
               </span>
             ) : null}
@@ -122,22 +123,22 @@ export default function StudentDashboard() {
                     {teacherName}
                   </p>
                   <p className="text-[10px] text-on-surface-variant">
-                    {lang === 'ru' ? 'Преподаватель' : 'O\'qituvchi'}
+                    {t('studentHome.teacher')}
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-1 text-primary text-xs font-bold shrink-0">
-                <span>{lang === 'ru' ? 'Расписание' : 'Jadval'}</span>
+                <span>{t('studentHome.schedule')}</span>
                 <ChevronRight size={14} />
               </div>
             </div>
           ) : (
             <div className="flex items-center justify-between pt-2 border-t border-[#8b5cf6]/20 text-xs">
               <span className="text-on-surface-variant truncate">
-                {lang === 'ru' ? 'Открыть расписание занятий' : 'Darslar jadvalini ko\'rish'}
+                {t('studentHome.openSchedule')}
               </span>
               <div className="flex items-center gap-1 text-primary font-bold shrink-0">
-                <span>{lang === 'ru' ? 'Расписание' : 'Jadval'}</span>
+                <span>{t('studentHome.schedule')}</span>
                 <ChevronRight size={14} />
               </div>
             </div>
@@ -154,7 +155,7 @@ export default function StudentDashboard() {
             }`}>
               {attendance > 0 ? `${attendance}%` : '—'}
             </span>
-            <span className="text-[9px] text-on-surface-variant/70 mt-0.5 truncate max-w-full">{lang === 'ru' ? 'посещений' : 'davomat'}</span>
+            <span className="text-[9px] text-on-surface-variant/70 mt-0.5 truncate max-w-full">{t('studentHome.visits')}</span>
           </div>
 
           {/* Homework Card */}
@@ -162,7 +163,7 @@ export default function StudentDashboard() {
             <span className="text-[10px] font-bold text-on-surface-variant uppercase tracking-tight truncate max-w-full px-0.5">{t('studentHome.homework')}</span>
             <span className="text-xl font-extrabold text-on-surface mt-1.5">{hwCount}</span>
             <span className={`text-[9px] mt-0.5 font-semibold truncate max-w-full ${hwOverdue > 0 ? 'text-debt-red' : 'text-on-surface-variant/70'}`}>
-              {hwOverdue > 0 ? (lang === 'ru' ? `${hwOverdue} просроч.` : `${hwOverdue} ta qarz`) : (lang === 'ru' ? 'активных' : 'faol')}
+              {hwOverdue > 0 ? t('studentHome.overdueShort', { count: hwOverdue }) : t('studentHome.activeShort')}
             </span>
           </div>
 
@@ -181,7 +182,7 @@ export default function StudentDashboard() {
               {formatUZS(balance, false, lang)}
             </span>
             <span className="text-[9px] text-primary font-semibold mt-0.5 flex items-center gap-0.5">
-              <span>{lang === 'ru' ? 'Оплаты' : 'Moliya'}</span>
+              <span>{t('studentHome.finance')}</span>
               <ChevronRight size={9} />
             </span>
           </div>
@@ -255,7 +256,7 @@ export default function StudentDashboard() {
                   <CheckCircle size={22} />
                 </div>
                 <p className="font-bold text-xs text-on-surface">
-                  {lang === 'ru' ? 'Все задания выполнены' : 'Barcha topshiriqlar bajarilgan'}
+                  {t('studentHome.allDone')}
                 </p>
                 <p className="text-[11px] text-on-surface-variant/70 mt-0.5">
                   {t('studentHome.noTasks')}
@@ -314,7 +315,7 @@ export default function StudentDashboard() {
               {selectedTask.description ? (
                 <p className="whitespace-pre-wrap leading-relaxed">{selectedTask.description}</p>
               ) : (
-                <p className="italic text-on-surface-variant">{t('studentHome.noDescription') || 'Tavsif mavjud emas'}</p>
+                <p className="italic text-on-surface-variant">{t('studentHome.noDescription')}</p>
               )}
             </div>
             <button
@@ -326,8 +327,8 @@ export default function StudentDashboard() {
               className="m3-btn-filled w-full !py-3.5"
             >
               {selectedTask.done
-                ? (lang === 'ru' ? 'Отменить выполнение' : 'Bajarilmadi deb belgilash')
-                : (lang === 'ru' ? 'Отметить как выполненное' : 'Bajarildi deb belgilash')}
+                ? t('studentHome.markUndone')
+                : t('studentHome.markDoneAction')}
             </button>
           </div>
         )}

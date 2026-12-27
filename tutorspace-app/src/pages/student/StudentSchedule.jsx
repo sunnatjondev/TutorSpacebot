@@ -6,18 +6,10 @@ import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { useStudentSchedule, useStudentAllSessions, useStudentHomework } from '../../hooks/api/useStudent'
+import { formatZonedTime, getZonedDateKey, getZonedDayDates, getZonedParts, getZonedWeekdayIndex } from '../../utils/timezone'
 
 function getDayDates(baseDate = new Date()) {
-  const day = baseDate.getDay()
-  const monday = new Date(baseDate)
-  monday.setDate(baseDate.getDate() - ((day === 0 ? 7 : day) - 1))
-  monday.setHours(0, 0, 0, 0)
-
-  return Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(monday)
-    date.setDate(monday.getDate() + index)
-    return date
-  })
+  return getZonedDayDates(baseDate)
 }
 
 function statusStyle(status) {
@@ -37,13 +29,10 @@ const DAY_KEYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']
 
 export default function StudentSchedule() {
   const { user, haptic } = useTelegram()
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const [baseDate, setBaseDate] = useState(() => new Date())
   const today = new Date()
-  const [selectedDay, setSelectedDay] = useState(() => {
-    const d = new Date().getDay()
-    return d === 0 ? 6 : d - 1
-  })
+  const [selectedDay, setSelectedDay] = useState(() => getZonedWeekdayIndex(new Date()))
   const [showDatePicker, setShowDatePicker] = useState(false)
   const days = getDayDates(baseDate)
   const weekStartKey = days[0].getTime()
@@ -56,7 +45,7 @@ export default function StudentSchedule() {
     ;(allSessions || []).forEach((s) => {
       if (s.scheduled_at) {
         const d = new Date(s.scheduled_at)
-        dates.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`)
+        dates.add(getZonedDateKey(d))
       }
     })
     return Array.from(dates)
@@ -66,19 +55,19 @@ export default function StudentSchedule() {
     const set = new Set()
     ;(sessions || []).forEach((s) => {
       if (s.scheduled_at) {
-        set.add(new Date(s.scheduled_at).toDateString())
+        set.add(getZonedDateKey(s.scheduled_at))
       }
     })
     return set
   }, [sessions])
 
   const selectedDate = days[selectedDay]
-  const selectedDayKey = selectedDate?.toDateString()
+  const selectedDayKey = getZonedDateKey(selectedDate)
 
   const pendingHomeworks = (homeworks || []).filter(h => h.status === 'pending' && h.homework?.due_at)
 
   const daySessions = (sessions || [])
-    .filter((session) => new Date(session.scheduled_at).toDateString() === selectedDayKey)
+    .filter((session) => getZonedDateKey(session.scheduled_at) === selectedDayKey)
     .map((session) => {
       const attended = session.attendance?.some((item) => item.present)
       
@@ -97,8 +86,10 @@ export default function StudentSchedule() {
       }
 
       const hwDue = pendingHomeworks.some(h => {
-        const dueDate = new Date(h.homework.due_at).toDateString()
-        return dueDate === selectedDayKey && h.homework.group?.subject === session.group?.subject
+        const dueDate = getZonedDateKey(h.homework.due_at)
+        const homeworkGroupId = h.homework.group_id || h.homework.group?.id
+        const sessionGroupId = session.group_id || session.group?.id
+        return dueDate === selectedDayKey && homeworkGroupId && sessionGroupId && homeworkGroupId === sessionGroupId
       })
 
       return {
@@ -107,8 +98,8 @@ export default function StudentSchedule() {
         teacher: session.group?.teacher
           ? `${session.group.teacher.first_name} ${session.group.teacher.last_name || ''}`.trim()
           : '-',
-        time: new Date(session.scheduled_at).toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit' }),
-        duration: session.duration_min ? `${session.duration_min} min` : '-',
+        time: formatZonedTime(session.scheduled_at, lang),
+        duration: session.duration_min ? t('studentSchedule.minutes', { count: session.duration_min }) : '-',
         status: attended ? 'attended' : effectiveStatus,
         hwDue,
       }
@@ -136,7 +127,7 @@ export default function StudentSchedule() {
         <div className="m3-card mb-5 flex items-center justify-between gap-1 p-3">
           {DAY_KEYS.map((dayKey, index) => {
             const date = days[index]
-            const isToday = date.toDateString() === today.toDateString()
+            const isToday = getZonedDateKey(date) === getZonedDateKey(today)
             const isSelected = index === selectedDay
 
             return (
@@ -154,9 +145,9 @@ export default function StudentSchedule() {
                   {t(`days.${dayKey}`)}
                 </span>
                 <span className={`text-sm font-black ${isSelected ? 'text-on-primary' : 'text-on-surface'}`}>
-                  {date.getDate()}
+                  {getZonedParts(date).day}
                 </span>
-                {weekSessionDates.has(date.toDateString()) ? (
+                {weekSessionDates.has(getZonedDateKey(date)) ? (
                   <span className={`h-1.5 w-1.5 rounded-full mt-0.5 ${isSelected ? 'bg-on-primary' : 'bg-primary shadow-glow-primary'}`} />
                 ) : isToday && !isSelected ? (
                   <span className="mt-0.5 h-1 w-1 rounded-full bg-brand" />
@@ -199,7 +190,7 @@ export default function StudentSchedule() {
                   </div>
                 </div>
                 <p className="mb-3 truncate text-xs text-on-surface-variant">
-                  O'qituvchi: {lesson.teacher}
+                  {t('studentSchedule.teacherLabel', { name: lesson.teacher })}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {lesson.status === 'upcoming' && (
@@ -246,8 +237,7 @@ export default function StudentSchedule() {
         t={t}
         onSelectDate={(selected) => {
           setBaseDate(selected)
-          const day = selected.getDay()
-          setSelectedDay(day === 0 ? 6 : day - 1)
+          setSelectedDay(getZonedWeekdayIndex(selected))
         }}
       />
     </div>

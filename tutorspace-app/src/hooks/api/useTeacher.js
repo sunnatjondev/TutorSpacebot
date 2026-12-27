@@ -10,7 +10,8 @@ import {
   createSession as apiCreateSession,
   updateSessionStatus as apiUpdateSessionStatus,
   deleteSession as apiDeleteSession,
-  markPaymentPaid as apiMarkPaymentPaid,
+  recordPayment as apiRecordPayment,
+  voidPayment as apiVoidPayment,
   createPayment as apiCreatePayment,
   fetchBillingStatus,
   createBillingOrder,
@@ -170,18 +171,49 @@ export function useDeleteSession() {
   })
 }
 
+function invalidatePaymentQueries(queryClient) {
+  queryClient.invalidateQueries({ queryKey: ['teacher-payments'] })
+  queryClient.invalidateQueries({ queryKey: ['teacher-dashboard'] })
+  queryClient.invalidateQueries({ queryKey: ['teacher-groups'] })
+  queryClient.invalidateQueries({ queryKey: ['student-payments'] })
+  queryClient.invalidateQueries({ queryKey: ['group-detail'] })
+}
+
 export function useMarkPaymentPaid() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: async ({ paymentId, method = 'cash', note = '' }) => {
-      await apiMarkPaymentPaid({ paymentId, method, note })
+    mutationFn: async ({ paymentId, amount, method = 'cash', note = '' }) => {
+      if (amount !== undefined && amount !== null && amount !== '') {
+        return apiRecordPayment({ paymentId, amount: Number(amount), method, note })
+      }
+      return apiRecordPayment({ paymentId, method, note })
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['teacher-payments'] })
-      queryClient.invalidateQueries({ queryKey: ['teacher-dashboard'] })
-      queryClient.invalidateQueries({ queryKey: ['teacher-groups'] })
-      queryClient.invalidateQueries({ queryKey: ['student-payments'] })
-      queryClient.invalidateQueries({ queryKey: ['group-detail'] })
+      invalidatePaymentQueries(queryClient)
+    },
+  })
+}
+
+export function useRecordPayment() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ paymentId, amount, method = 'cash', note = '' }) => {
+      const payload = { paymentId, method, note }
+      if (amount !== undefined && amount !== null && amount !== '') payload.amount = Number(amount)
+      return apiRecordPayment(payload)
+    },
+    onSuccess: () => {
+      invalidatePaymentQueries(queryClient)
+    },
+  })
+}
+
+export function useVoidPayment() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ paymentId, reason }) => apiVoidPayment({ paymentId, reason }),
+    onSuccess: () => {
+      invalidatePaymentQueries(queryClient)
     },
   })
 }

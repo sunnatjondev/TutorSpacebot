@@ -61,9 +61,18 @@ export function BottomNav({ role = 'teacher' }) {
       const vp = getTelegramViewportHeights()
       if (vp) {
         setIsKeyboardOpen(vp.stableHeight - vp.height > 80)
-      } else {
-        setIsKeyboardOpen(window.innerHeight < window.outerHeight * 0.72)
+        return
       }
+
+      const isMobileViewport = window.matchMedia('(max-width: 768px)').matches
+        || window.matchMedia('(pointer: coarse)').matches
+      if (!isMobileViewport) {
+        setIsKeyboardOpen(false)
+        return
+      }
+
+      const visualHeight = window.visualViewport?.height ?? window.innerHeight
+      setIsKeyboardOpen(window.innerHeight - visualHeight > 120)
     }
     const offViewport = onTelegramViewportChanged(handleResize)
     window.visualViewport?.addEventListener('resize', handleResize)

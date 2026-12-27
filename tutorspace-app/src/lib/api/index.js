@@ -75,7 +75,11 @@ export const apiClient = {
   deleteSession: async (sessionId) => (await resolveClient()).deleteSession(sessionId),
 
   markPaymentPaid: async (params) => (await resolveClient()).markPaymentPaid(params),
+  recordPayment: async (params) => (await resolveClient()).recordPayment(params),
+  voidPayment: async (params) => (await resolveClient()).voidPayment(params),
   createPayment: async (params) => (await resolveClient()).createPayment(params),
+  unlinkStudent: async (params) => (await resolveClient()).unlinkStudent(params),
+  checkStudentClaimConflict: async (params) => (await resolveClient()).checkStudentClaimConflict(params),
 
   fetchStudentDashboard: async (studentId) => (await resolveClient()).fetchStudentDashboard(studentId),
   fetchStudentGroups: async (studentId) => (await resolveClient()).fetchStudentGroups(studentId),

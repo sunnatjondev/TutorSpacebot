@@ -4,6 +4,8 @@ import {
   fetchGroupHomework,
   createStudent as apiCreateStudent,
   removeStudent as apiRemoveStudent,
+  unlinkStudent as apiUnlinkStudent,
+  checkStudentClaimConflict as apiCheckStudentClaimConflict,
   updateGroup as apiUpdateGroup,
   updateStudentRate as apiUpdateStudentRate,
   createHomework as apiCreateHomework,
@@ -71,6 +73,23 @@ export function useCreateStudent() {
         })
       }
     },
+  })
+}
+
+export function useUnlinkStudent() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ studentId }) => apiUnlinkStudent({ studentId }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['group-detail'] })
+      queryClient.invalidateQueries({ queryKey: ['teacher-groups'] })
+    },
+  })
+}
+
+export function useStudentClaimConflictCheck() {
+  return useMutation({
+    mutationFn: async ({ studentId, telegramId }) => apiCheckStudentClaimConflict({ studentId, telegramId }),
   })
 }
 

@@ -7,6 +7,8 @@ import { useTelegram } from '../../hooks/useTelegram'
 import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useI18n } from '../../i18n/index.jsx'
 import { useTeacherGroups, useCreateGroup, useDeleteGroup } from '../../hooks/api/useTeacher'
+import { subscriptionErrorMessage } from '../../utils/subscriptionErrors'
+import { formatZonedDate, formatZonedTime } from '../../utils/timezone'
 
 function CreateGroupModal({ onClose, onCreated, telegramId, haptic, showPopup }) {
   const { t } = useI18n()
@@ -28,14 +30,14 @@ function CreateGroupModal({ onClose, onCreated, telegramId, haptic, showPopup })
       await onCreated(data)
     } catch (err) {
       haptic?.warning?.()
-      let msg = err.message || "Guruh yaratishda xatolik yuz berdi. Qayta urinib ko'ring."
+      let msg = err.message || t('errors.generic')
       if (err.message === 'plan_limit_reached') {
-        msg = "Tarif rejangizdagi guruhlar limitiga yetdingiz! Obunangizni yangilang."
-      } else if (err.message === 'subscription_expired') {
-        msg = "Obuna muddati tugagan! Obunangizni uzaytiring."
+        msg = t('admin.planLimit')
+      } else if (err?.status === 402 || err?.code === 'SUBSCRIPTION_GRACE_READ_ONLY' || err?.code === 'SUBSCRIPTION_EXPIRED' || err.message === 'subscription_expired' || err.message === 'subscription_grace_read_only') {
+        msg = subscriptionErrorMessage(err, t)
       }
       await showPopup?.({
-        title: 'Xatolik',
+        title: t('common.errorTitle'),
         message: msg,
         buttons: [{ type: 'ok' }],
       })
@@ -89,7 +91,7 @@ export default function TeacherGroups() {
   const handleDelete = async (event, groupId) => {
     event.stopPropagation()
     haptic?.heavy?.()
-    const confirmed = await showConfirm("Bu guruhni o'chirmoqchimisiz?")
+    const confirmed = await showConfirm(t('teacherGroups.deleteGroupConfirm'))
     if (!confirmed) return
 
     setDeletingId(groupId)
@@ -108,11 +110,7 @@ export default function TeacherGroups() {
     const next = group.sessions?.find((session) => session.status === 'upcoming')
     if (!next?.scheduled_at) return '—'
 
-    return new Date(next.scheduled_at).toLocaleString(lang === 'ru' ? 'ru-RU' : 'uz-UZ', {
-      weekday: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
+    return `${formatZonedDate(next.scheduled_at, lang, { weekday: 'short' })} ${formatZonedTime(next.scheduled_at, lang)}`
   }
 
   return (
@@ -202,7 +200,7 @@ export default function TeacherGroups() {
                 {/* Stats */}
                 <div className="flex flex-col items-center justify-center gap-1 bg-surface-high rounded-2xl px-4 py-3 shrink-0">
                   <span className="font-serif font-bold text-lg text-on-surface leading-none">{group.paidPercent ?? 0}%</span>
-                  <span className="text-[9px] text-on-surface-variant font-medium">{lang === 'ru' ? 'Оплата' : 'To\'lov'}</span>
+                  <span className="text-[9px] text-on-surface-variant font-medium">{t('teacherGroups.payment')}</span>
                 </div>
               </div>
               </div>

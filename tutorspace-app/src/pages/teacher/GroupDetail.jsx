@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Copy, Link2, MoreVertical, Pencil, Plus, Users } from 'lucide-react'
 import { downloadCSV } from '../../utils/csv.js'
+import { formatZonedDate } from '../../utils/timezone'
 import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram, useTelegramBackButton } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
@@ -10,6 +11,8 @@ import {
   useGroupDetail,
   useGroupHomework,
   useRemoveStudentFromGroup,
+  useStudentClaimConflictCheck,
+  useUnlinkStudent,
   useUpdateGroup,
 } from '../../hooks/api/useGroups'
 import { useDeleteGroup } from '../../hooks/api/useTeacher'
@@ -45,13 +48,15 @@ export default function GroupDetail() {
 
   const updateGroupMutation = useUpdateGroup()
   const removeStudentMutation = useRemoveStudentFromGroup()
+  const unlinkStudentMutation = useUnlinkStudent()
+  const conflictCheckMutation = useStudentClaimConflictCheck()
   const deleteGroupMutation = useDeleteGroup()
 
   const botUsername = import.meta.env.VITE_BOT_USERNAME || 'tutorspace_app_bot'
   const group = data?.group
   const students = useMemo(() => data?.students || [], [data?.students])
   const homework = homeworkRows || []
-  const studentIdsKey = students.map((s) => s.id).join(',')
+  const paymentStatusKey = students.map((s) => `${s.id}:${s.status}:${s.paid_amount || 0}:${s.payment_id || ''}`).join(',')
 
   const [monthlyStats, setMonthlyStats] = useState({
     unpaidCount: 0,
@@ -88,7 +93,7 @@ export default function GroupDetail() {
     }
     loadMonthlyStats()
     return () => { cancelled = true }
-  }, [id, studentIdsKey, attendanceTick]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, paymentStatusKey, attendanceTick, students])
 
   const handleCopyParentInvite = useCallback(async (studentId) => {
     try {
@@ -96,22 +101,14 @@ export default function GroupDetail() {
       const inviteUrl = `https://t.me/${botUsername}?start=parent_${token}`
       await navigator.clipboard.writeText(inviteUrl)
       haptic?.success?.()
-      await showAlert(
-        lang === 'ru'
-          ? 'Ссылка для родителя скопирована. Она действует 24 часа.'
-          : 'Ota-ona uchun havola nusxalandi. U 24 soat amal qiladi.'
-      )
+      await showAlert(t('groupDetail.parentInviteCopied'))
     } catch (error) {
       haptic?.error?.()
       await showAlert(
-        error?.message || (
-          lang === 'ru'
-            ? 'Не удалось создать ссылку для родителя.'
-            : 'Ota-ona uchun havolani yaratib bolmadi.'
-        )
+        error?.message || t('groupDetail.parentInviteError')
       )
     }
-  }, [botUsername, haptic, lang, showAlert])
+  }, [botUsername, haptic, showAlert, t])
 
   const handleSaveGroup = useCallback(async (updates) => {
     setSaving(true)
@@ -138,6 +135,37 @@ export default function GroupDetail() {
     }
   }, [haptic, id, removeStudentMutation, showConfirm, t])
 
+  const handleUnlinkStudent = useCallback(async (student) => {
+    haptic?.heavy?.()
+    const confirmed = await showConfirm(t('groupDetail.unlinkConfirm'))
+    if (!confirmed) return
+    try {
+      const conflict = await conflictCheckMutation.mutateAsync({ studentId: student.id })
+      if (conflict?.reasons?.includes('deactivated')) {
+        await showAlert(t('groupDetail.reasonDeactivated'))
+        return
+      }
+      const result = await unlinkStudentMutation.mutateAsync({ studentId: student.id })
+      haptic?.success?.()
+      const ttl = result?.claimExpiresAt
+        ? formatZonedDate(result.claimExpiresAt, lang, { day: 'numeric', month: 'short', year: 'numeric' })
+        : ''
+      const link = result?.claimLink || ''
+      await showAlert(`${t('groupDetail.unlinkSuccess', { ttl })}${link ? `\n\n${t('groupDetail.claimLink')}: ${link}` : ''}`)
+      if (link) {
+        try { await navigator.clipboard.writeText(link) } catch { /* ignore */ }
+      }
+      refetchDetail()
+    } catch (error) {
+      haptic?.error?.()
+      if (error?.code === 'STUDENT_LINKED_OTHER_CENTER' || error?.status === 409) {
+        await showAlert(t('groupDetail.unlinkOtherCenter'))
+        return
+      }
+      await showAlert(error?.message || t('errors.generic'))
+    }
+  }, [conflictCheckMutation, haptic, lang, refetchDetail, showAlert, showConfirm, t, unlinkStudentMutation])
+
   const handleDeleteGroup = useCallback(async () => {
     haptic?.heavy?.()
     const confirmed = await showConfirm(t('groupDetail.deleteGroupConfirm'))
@@ -154,32 +182,24 @@ export default function GroupDetail() {
   const handleExportCSV = useCallback(async () => {
     if (!students.length) {
       haptic?.warning?.()
-      await showAlert(
-        lang === 'ru'
-          ? 'В группе нет учеников для экспорта'
-          : "Guruhda eksport qilish uchun o'quvchilar yo'q"
-      )
+      await showAlert(t('groupDetail.exportEmpty'))
       return
     }
 
     const rows = students.map((s) => ({
-      [lang === 'ru' ? 'Имя' : 'Ism']: s.name,
-      [lang === 'ru' ? 'Username' : 'Foydalanuvchi']: s.username ? `@${s.username}` : '—',
-      [lang === 'ru' ? 'Телефон' : 'Telefon']: s.phone_number || '—',
-      [lang === 'ru' ? 'Статус оплаты' : "To'lov holati"]: s.status === 'paid'
-        ? (lang === 'ru' ? 'Оплачено' : "To'langan")
-        : (lang === 'ru' ? 'Не оплачено' : "To'lanmagan"),
-      [lang === 'ru' ? 'Стоимость (UZS)' : 'Narxi (UZS)']: s.amount || 0,
+      [t('groupDetail.csvName')]: s.name,
+      [t('groupDetail.csvUsername')]: s.username ? `@${s.username}` : '—',
+      [t('groupDetail.csvPhone')]: s.phone_number || '—',
+      [t('groupDetail.csvStatus')]: s.status === 'paid'
+        ? t('groupDetail.csvPaid')
+        : t('groupDetail.csvUnpaid'),
+      [t('groupDetail.csvAmount')]: s.amount || 0,
     }))
 
     downloadCSV(`Group_${group?.name || 'Students'}`, rows)
     haptic?.success()
-    await showAlert(
-      lang === 'ru'
-        ? 'CSV-файл скачан и скопирован в буфер обмена!'
-        : 'CSV fayli yuklandi va buferga nusxalandi!'
-    )
-  }, [group?.name, haptic, lang, showAlert, students])
+    await showAlert(t('groupDetail.exportDone'))
+  }, [group?.name, haptic, showAlert, students, t])
 
   const handleAttendanceChanged = useCallback(() => {
     setAttendanceTick((tick) => tick + 1)
@@ -227,7 +247,7 @@ export default function GroupDetail() {
                   setShowActions(true)
                 }}
                 className="w-8 h-8 rounded-full bg-surface-container/70 hover:bg-surface-container text-on-primary-container flex items-center justify-center transition-colors border border-outline-variant/40"
-                title={lang === 'ru' ? 'Опции' : 'Amallar'}
+                title={t('groupDetail.options')}
               >
                 <MoreVertical size={16} />
               </button>
@@ -273,20 +293,24 @@ export default function GroupDetail() {
             <div className="min-w-0">
               <p className="text-xs font-bold text-on-surface truncate">{t('groupDetail.inviteLink')}</p>
               <p className="text-[11px] text-on-surface-variant font-mono truncate select-all mt-0.5">
-                {`t.me/${botUsername}?start=invite_${group?.invite_token}`}
+                {group?.invite_token
+                  ? `t.me/${botUsername}?start=invite_${group.invite_token}`
+                  : t('groupDetail.inviteLoading')}
               </p>
             </div>
           </div>
           <button
+            disabled={!group?.invite_token}
             onClick={async () => {
-              await navigator.clipboard.writeText(`https://t.me/${botUsername}?start=invite_${group?.invite_token}`)
+              if (!group?.invite_token) return
+              await navigator.clipboard.writeText(`https://t.me/${botUsername}?start=invite_${group.invite_token}`)
               haptic?.success()
               await showAlert(t('groupDetail.inviteLinkCopied'))
             }}
-            className="px-3.5 py-2 bg-primary hover:opacity-95 text-on-primary text-xs font-bold rounded-xl shrink-0 transition-[transform,opacity] active:scale-95 flex items-center gap-1.5 shadow-m3-elevation-1"
+            className="px-3.5 py-2 bg-primary hover:opacity-95 text-on-primary text-xs font-bold rounded-xl shrink-0 transition-[transform,opacity] active:scale-95 flex items-center gap-1.5 shadow-m3-elevation-1 disabled:opacity-50"
           >
             <Copy size={13} />
-            <span>{lang === 'ru' ? 'Поделиться' : 'Ulashish'}</span>
+            <span>{t('groupDetail.share')}</span>
           </button>
         </div>
 
@@ -297,6 +321,7 @@ export default function GroupDetail() {
           userId={user?.id}
           onCopyParentInvite={handleCopyParentInvite}
           onRemoveStudent={handleRemoveStudent}
+          onUnlinkStudent={handleUnlinkStudent}
           onAttendanceChanged={handleAttendanceChanged}
           haptic={haptic}
           showAlert={showAlert}

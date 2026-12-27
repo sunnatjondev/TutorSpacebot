@@ -9,7 +9,8 @@ import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { upsertTelegramUser, updateNotificationPreferences } from '../../hooks/api/auth'
-import { deleteUserAccount } from '../../lib/backend'
+import { deleteUserAccount, fetchTeacherExport } from '../../lib/backend'
+import { clearAccountStorage } from '../../utils/storage'
 
 function NotificationToggle({ value, onChange }) {
   return (
@@ -41,6 +42,8 @@ export default function TeacherSettings() {
   const [notificationOverrides, setNotificationOverrides] = useState({})
   const lessonReminders = notificationOverrides.lesson_reminders_enabled ?? dbUser?.lesson_reminders_enabled ?? true
   const paymentAlerts = notificationOverrides.payment_alerts_enabled ?? dbUser?.payment_alerts_enabled ?? true
+  const postLesson = notificationOverrides.post_lesson_enabled ?? dbUser?.post_lesson_enabled ?? false
+  const [exportingType, setExportingType] = useState(null)
 
   const mutation = useMutation({
     mutationFn: (payload) => updateNotificationPreferences(user.id, payload),
@@ -61,30 +64,56 @@ export default function TeacherSettings() {
     mutation.mutate({ payment_alerts_enabled: value })
   }
 
+  const handleTogglePostLesson = (value) => {
+    haptic?.selection()
+    setNotificationOverrides((current) => ({ ...current, post_lesson_enabled: value }))
+    mutation.mutate({ post_lesson_enabled: value })
+  }
+
+  const handleExport = async (type) => {
+    haptic?.heavy?.()
+    setExportingType(type)
+    try {
+      const res = await fetchTeacherExport(type)
+      if (res?.data) {
+        const binary = atob(res.data)
+        const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0))
+        const csvText = new TextDecoder('utf-8').decode(bytes)
+        const blob = new Blob([new Uint8Array([0xEF, 0xBB, 0xBF]), csvText], { type: 'text/csv;charset=utf-8;' })
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.setAttribute('download', res.filename || `${type}.csv`)
+        document.body.appendChild(link)
+        link.click()
+        document.body.removeChild(link)
+        URL.revokeObjectURL(url)
+        haptic?.success?.()
+      }
+    } catch (err) {
+      haptic?.error?.()
+      await showAlert(err?.message || t('teacherFinance.exportError'))
+    } finally {
+      setExportingType(null)
+    }
+  }
+
   const handleDeleteAccount = async () => {
     haptic?.heavy?.()
-    const confirmText = lang === 'ru' 
-      ? 'Вы уверены, что хотите НАВСЕГДА удалить свой аккаунт? Все ваши группы, студенты, уроки и платежи будут стерты безвозвратно.'
-      : 'Hisobingizni BUTUNLAY o\'chirib tashlamoqchimisiz? Barcha guruhlaringiz, talabalaringiz, darslaringiz va to\'lovlaringiz qayta tiklanmaydigan qilib o\'chiriladi.'
-      
-    const confirmed = await showConfirm(confirmText)
+    const confirmed = await showConfirm(t('settings.deleteTeacherConfirm'))
     if (confirmed) {
       try {
         await deleteUserAccount()
-        localStorage.clear()
+        clearAccountStorage()
         navigate('/', { replace: true })
         haptic?.success?.()
       } catch (err) {
         haptic?.error?.()
         const msg = err?.message || ''
         if (msg === 'center_owner_delete_requires_transfer_or_confirm') {
-          await showAlert(
-            lang === 'ru'
-              ? 'Вы владелец центра. Сначала передайте владение другому преподавателю или подтвердите удаление центра отдельным запросом.'
-              : "Siz markaz egasisiz. Avval boshqaga egalikni o'tkazing yoki markazni o'chirishni alohida tasdiqlang."
-          )
+          await showAlert(t('settings.ownerDeleteBlocked'))
         } else {
-          await showAlert('Xatolik yuz berdi: ' + msg)
+          await showAlert(`${t('errors.generic')}: ${msg}`)
         }
       }
     }
@@ -132,14 +161,14 @@ export default function TeacherSettings() {
         >
           <div className="flex justify-between items-center">
             <p className="font-bold text-on-surface flex items-center gap-2">
-              <CreditCard size={18} className="text-primary" /> {lang === 'ru' ? 'Подписка' : 'Obuna'}
+              <CreditCard size={18} className="text-primary" /> {t('settings.subscription')}
             </p>
             <span className="text-primary font-bold text-sm flex items-center gap-0.5">
-              {lang === 'ru' ? 'Управление' : 'Boshqarish'} <ChevronRight size={16} />
+              {t('settings.manage')} <ChevronRight size={16} />
             </span>
           </div>
           <p className="text-sm text-on-surface-variant">
-            {lang === 'ru' ? 'Тариф, лимиты и ручная оплата' : "Tarif, limitlar va karta orqali to'lov"}
+            {t('settings.subscriptionHint')}
           </p>
         </div>
 
@@ -156,13 +185,39 @@ export default function TeacherSettings() {
             <p className="text-on-surface text-sm">{t('teacherSettings.paymentAlerts')}</p>
             <NotificationToggle value={paymentAlerts} onChange={handleTogglePaymentAlerts} />
           </div>
+          <div className="flex items-center justify-between">
+            <p className="text-on-surface text-sm">{t('teacherSettings.postLesson')}</p>
+            <NotificationToggle value={postLesson} onChange={handleTogglePostLesson} />
+          </div>
+        </div>
+
+        <div className="m3-card space-y-3">
+          <p className="font-bold text-on-surface">{t('settings.exportTitle')}</p>
+          <p className="text-xs text-on-surface-variant">{t('settings.exportHint')}</p>
+          <div className="grid grid-cols-1 gap-2">
+            {[
+              { type: 'payments', label: t('teacherFinance.exportPayments') },
+              { type: 'students', label: t('teacherFinance.exportStudents') },
+              { type: 'attendance', label: t('teacherFinance.exportAttendance') },
+            ].map((item) => (
+              <button
+                key={item.type}
+                type="button"
+                disabled={Boolean(exportingType)}
+                onClick={() => handleExport(item.type)}
+                className="m3-btn-tonal w-full text-xs"
+              >
+                {exportingType === item.type ? t('common.loading') : item.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Appearance (Theme) */}
         <div className="m3-card">
           <p className="font-bold text-on-surface mb-3 flex items-center gap-2">
             {theme === 'dark' ? <Moon size={16} className="text-primary" /> : <Sun size={16} className="text-primary" />} 
-            {lang === 'ru' ? 'Тема (Внешний вид)' : 'Mavzu (Tashqi ko\'rinish)'}
+            {t('settings.theme')}
           </p>
           <div className="flex gap-2">
             <button onClick={() => { if (theme !== 'light') { toggleTheme(); haptic?.selection() } }}
@@ -171,7 +226,7 @@ export default function TeacherSettings() {
                   ? 'bg-brand text-on-primary font-bold shadow-glow-sm scale-105'
                   : 'bg-surface-high text-on-surface-variant'
               }`}>
-              <Sun size={14} /> {lang === 'ru' ? 'Светлая' : 'Yorug\''}
+              <Sun size={14} /> {t('settings.light')}
             </button>
             <button onClick={() => { if (theme !== 'dark') { toggleTheme(); haptic?.selection() } }}
               className={`chip flex-1 flex justify-center items-center gap-2 transition-colors duration-200 ${
@@ -179,7 +234,7 @@ export default function TeacherSettings() {
                   ? 'bg-brand text-on-primary font-bold shadow-glow-sm scale-105'
                   : 'bg-surface-high text-on-surface-variant'
               }`}>
-              <Moon size={14} /> {lang === 'ru' ? 'Тёмная' : 'Qorong\'u'}
+              <Moon size={14} /> {t('settings.dark')}
             </button>
           </div>
         </div>
@@ -208,7 +263,7 @@ export default function TeacherSettings() {
             className="w-full h-14 rounded-2xl border border-red-500/30 bg-red-500/5 flex items-center justify-center gap-2 text-red-400 font-semibold text-base active:scale-95 transition-transform"
             onClick={handleDeleteAccount}
           >
-            <Trash2 size={18} /> {lang === 'ru' ? 'Удалить аккаунт' : 'Hisobni o\'chirish'}
+            <Trash2 size={18} /> {t('settings.deleteAccount')}
           </button>
         </div>
       </div>

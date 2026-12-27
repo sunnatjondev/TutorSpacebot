@@ -43,6 +43,8 @@ import {
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
+import { formatZonedDate, formatZonedTime, getZonedDateKey, getZonedMonthLabel, getZonedNowParts, hasJoinedBySessionDate } from '../../utils/timezone'
+import { getSubscriptionAccess } from '../../utils/subscriptionErrors'
 import {
   fetchGroupDayAttendance,
   fetchGroupDetail,
@@ -60,13 +62,11 @@ import {
 import { useSaveAttendance } from '../../hooks/api/useGroups'
 
 function getLocalDateKey(date) {
-  const d = new Date(date)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return getZonedDateKey(date)
 }
 
 function CreateGroupSheet({ isOpen, onClose, onCreated, telegramId, haptic }) {
-  const { lang } = useI18n()
-  const isRu = lang === 'ru'
+  const { t } = useI18n()
   const { showSnackbar } = useSnackbar()
   const createGroupMutation = useCreateGroup()
 
@@ -88,7 +88,7 @@ function CreateGroupSheet({ isOpen, onClose, onCreated, telegramId, haptic }) {
 
     const trimmedName = name.trim()
     if (!trimmedName) {
-      setNameError(isRu ? 'Введите название группы' : 'Guruh nomini kiriting')
+      setNameError(t('teacherHome.groupNameRequired'))
       haptic?.warning?.()
       return
     }
@@ -109,20 +109,18 @@ function CreateGroupSheet({ isOpen, onClose, onCreated, telegramId, haptic }) {
       setSubject('')
       showSnackbar({
         variant: 'success',
-        message: isRu ? `Группа «${trimmedName}» создана` : `«${trimmedName}» guruhi yaratildi`,
+        message: t('teacherHome.groupCreated', { name: trimmedName }),
       })
       onClose()
       await onCreated?.(data)
     } catch (err) {
-      let message = err?.message || (isRu ? 'Не удалось создать группу' : "Guruh yaratib bo'lmadi")
+      let message = err?.message || t('teacherHome.groupCreateError')
       if (err?.message === 'plan_limit_reached') {
-        message = isRu
-          ? 'Достигнут лимит групп в вашем тарифе. Обновите подписку.'
-          : "Tarifingizdagi guruhlar limitiga yetdingiz. Obunani yangilang."
-      } else if (err?.message === 'subscription_expired') {
-        message = isRu
-          ? 'Срок подписки истёк. Продлите подписку для создания группы.'
-          : "Obuna muddati tugagan. Guruh yaratish uchun obunani uzaytiring."
+        message = t('teacherHome.groupLimit')
+      } else if (err?.status === 402 || err?.code === 'SUBSCRIPTION_GRACE_READ_ONLY' || err?.code === 'SUBSCRIPTION_EXPIRED' || err?.message === 'subscription_expired' || err?.message === 'subscription_grace_read_only') {
+        message = err?.code === 'SUBSCRIPTION_GRACE_READ_ONLY' || err?.message === 'subscription_grace_read_only'
+          ? t('subscription.graceReadOnly')
+          : t('subscription.expiredWrite')
       }
       setSubmitError(message)
       haptic?.error?.()
@@ -135,17 +133,17 @@ function CreateGroupSheet({ isOpen, onClose, onCreated, telegramId, haptic }) {
     <BottomSheet
       isOpen={isOpen}
       onClose={handleClose}
-      title={isRu ? 'Новая группа' : 'Yangi guruh'}
+      title={t('teacherHome.newGroup')}
     >
       <form onSubmit={handleCreate} className="space-y-4" noValidate>
         <Field
-          label={isRu ? 'Название группы' : 'Guruh nomi'}
+          label={t('teacherHome.groupName')}
           required
           error={nameError}
         >
           <input
             className={`m3-input ${nameError ? 'm3-input-error' : ''}`}
-            placeholder={isRu ? 'Например: Английский A2' : 'Masalan: Ingliz tili A2'}
+            placeholder={t('teacherHome.groupNamePlaceholder')}
             value={name}
             onChange={(event) => {
               setName(event.target.value)
@@ -157,12 +155,12 @@ function CreateGroupSheet({ isOpen, onClose, onCreated, telegramId, haptic }) {
         </Field>
 
         <Field
-          label={isRu ? 'Предмет' : 'Fan'}
-          hint={isRu ? 'Необязательно — можно указать позже' : "Ixtiyoriy — keyinroq o'zgartirish mumkin"}
+          label={t('teacherHome.subject')}
+          hint={t('teacherHome.subjectOptional')}
         >
           <input
             className="m3-input"
-            placeholder={isRu ? 'Например: Математика' : 'Masalan: Matematika'}
+            placeholder={t('teacherHome.subjectPlaceholder')}
             value={subject}
             onChange={(event) => setSubject(event.target.value)}
             enterKeyHint="done"
@@ -179,7 +177,7 @@ function CreateGroupSheet({ isOpen, onClose, onCreated, telegramId, haptic }) {
           loading={createGroupMutation.isPending}
           className="w-full"
         >
-          {isRu ? 'Создать группу' : 'Guruh yaratish'}
+          {t('teacherHome.createGroup')}
         </Button>
       </form>
     </BottomSheet>
@@ -187,8 +185,7 @@ function CreateGroupSheet({ isOpen, onClose, onCreated, telegramId, haptic }) {
 }
 
 function QuickAttendanceSheet({ session, onClose, onSaved, haptic }) {
-  const { lang } = useI18n()
-  const isRu = lang === 'ru'
+  const { t, lang } = useI18n()
   const navigate = useNavigate()
   const { showSnackbar } = useSnackbar()
   const queryClient = useQueryClient()
@@ -219,7 +216,9 @@ function QuickAttendanceSheet({ session, onClose, onSaved, haptic }) {
         ])
         if (cancelled) return
 
-        const students = detail?.students || []
+        const students = (detail?.students || []).filter((student) => (
+          hasJoinedBySessionDate(student.joined_at, session.scheduled_at)
+        ))
         const targetKey = getLocalDateKey(session.scheduled_at)
         const matchingSession = (attRes?.sessions || []).find((s) => s.id === sessionId)
           || (attRes?.sessions || []).find((s) => getLocalDateKey(s.scheduled_at) === targetKey)
@@ -243,7 +242,7 @@ function QuickAttendanceSheet({ session, onClose, onSaved, haptic }) {
         setState((prev) => ({
           ...prev,
           loading: false,
-          error: err?.message || (isRu ? 'Не удалось загрузить список учеников' : "O'quvchilar ro'yxatini yuklab bo'lmadi"),
+          error: err?.message || t('teacherHome.loadStudentsError'),
         }))
       }
     }
@@ -252,7 +251,7 @@ function QuickAttendanceSheet({ session, onClose, onSaved, haptic }) {
     return () => {
       cancelled = true
     }
-  }, [session, groupId, sessionId, reloadTick, isRu])
+  }, [session, groupId, sessionId, reloadTick, t])
 
   const handleToggle = async (studentId) => {
     if (!sessionId || state.savingIds[studentId] || state.markingAll) return
@@ -283,8 +282,8 @@ function QuickAttendanceSheet({ session, onClose, onSaved, haptic }) {
       }))
       showSnackbar({
         variant: 'error',
-        message: err?.message || (isRu ? 'Ошибка сохранения посещаемости' : "Davomatni saqlab bo'lmadi"),
-        actionLabel: isRu ? 'Повторить' : 'Qayta',
+        message: err?.message || t('teacherHome.saveAttendanceError'),
+        actionLabel: t('common.retryShort'),
         onAction: () => handleToggle(studentId),
       })
     } finally {
@@ -326,7 +325,7 @@ function QuickAttendanceSheet({ session, onClose, onSaved, haptic }) {
       queryClient.invalidateQueries({ queryKey: ['teacher-dashboard'] })
       showSnackbar({
         variant: 'success',
-        message: isRu ? 'Все отмечены присутствующими' : 'Hamma bor deb belgilandi',
+        message: t('teacherHome.markedAllPresent'),
       })
       onSaved?.()
     } catch {
@@ -334,8 +333,8 @@ function QuickAttendanceSheet({ session, onClose, onSaved, haptic }) {
       setState((prev) => ({ ...prev, attendance: prevMap }))
       showSnackbar({
         variant: 'error',
-        message: isRu ? 'Не удалось отметить всех' : "Hammani belgilab bo'lmadi",
-        actionLabel: isRu ? 'Повторить' : 'Qayta',
+        message: t('teacherHome.markAllError'),
+        actionLabel: t('common.retryShort'),
         onAction: handleMarkAll,
       })
     } finally {
@@ -350,16 +349,13 @@ function QuickAttendanceSheet({ session, onClose, onSaved, haptic }) {
     <BottomSheet
       isOpen={Boolean(session)}
       onClose={onClose}
-      title={session?.group?.name || (isRu ? 'Посещаемость' : 'Davomat')}
+      title={session?.group?.name || t('teacherHome.attendance')}
     >
       {session && (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-2">
             <span className="text-m3-body-sm text-on-surface-variant">
-              {new Date(session.scheduled_at).toLocaleTimeString(isRu ? 'ru-RU' : 'uz-UZ', {
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
+              {formatZonedTime(session.scheduled_at, lang)}
               {session.group?.subject ? ` · ${session.group.subject}` : ''}
             </span>
             {!state.loading && state.students.length > 0 && (
@@ -379,15 +375,15 @@ function QuickAttendanceSheet({ session, onClose, onSaved, haptic }) {
             <Banner
               variant="error"
               icon={AlertCircle}
-              title={isRu ? 'Ошибка загрузки' : 'Yuklashda xatolik'}
+              title={t('teacherHome.loadErrorTitle')}
               description={state.error}
-              actionLabel={isRu ? 'Повторить' : 'Qayta urinish'}
+              actionLabel={t('common.retry')}
               onAction={() => setReloadTick((v) => v + 1)}
             />
           ) : state.students.length === 0 ? (
             <EmptyState
               icon={Users}
-              title={isRu ? 'В группе пока нет учеников' : "Guruhda hali o'quvchilar yo'q"}
+              title={t('teacherHome.noStudentsInGroup')}
               action={(
                 <Button
                   variant="tonal"
@@ -398,7 +394,7 @@ function QuickAttendanceSheet({ session, onClose, onSaved, haptic }) {
                   }}
                 >
                   <UserPlus size={16} />
-                  {isRu ? 'Добавить ученика' : "O'quvchi qo'shish"}
+                  {t('teacherHome.addStudent')}
                 </Button>
               )}
             />
@@ -413,7 +409,7 @@ function QuickAttendanceSheet({ session, onClose, onSaved, haptic }) {
                   className="w-full"
                 >
                   <CheckCircle2 size={16} />
-                  {isRu ? 'Отметить всех присутствующими' : 'Hammani bor deb belgilash'}
+                  {t('teacherHome.markAllPresent')}
                 </Button>
               )}
 
@@ -438,8 +434,8 @@ function QuickAttendanceSheet({ session, onClose, onSaved, haptic }) {
                         </p>
                         <p className="text-m3-body-sm text-on-surface-variant truncate">
                           {isPresent
-                            ? (isRu ? 'Присутствует' : 'Darsda')
-                            : (isRu ? 'Отсутствует' : "Yo'q")}
+                            ? t('teacherHome.present')
+                            : t('teacherHome.absent')}
                         </p>
                       </div>
                       <span
@@ -464,7 +460,7 @@ function QuickAttendanceSheet({ session, onClose, onSaved, haptic }) {
                   navigate(`/teacher/groups/${groupId}`)
                 }}
               >
-                {isRu ? 'Открыть страницу группы' : 'Guruh sahifasini ochish'}
+                {t('teacherHome.openGroupPage')}
                 <ArrowRight size={16} />
               </Button>
             </>
@@ -485,14 +481,10 @@ function AttendanceSummarySheet({
   onChangeMonth,
   haptic,
 }) {
-  const { lang } = useI18n()
-  const isRu = lang === 'ru'
+  const { t, lang } = useI18n()
   const [expandedGroupId, setExpandedGroupId] = useState(null)
 
-  const monthName = new Date(attendanceYear, attendanceMonth - 1, 1).toLocaleString(
-    isRu ? 'ru-RU' : 'uz-UZ',
-    { month: 'long' }
-  )
+  const monthName = getZonedMonthLabel(attendanceMonth, lang, 'long')
 
   const shiftMonth = (delta) => {
     haptic?.selection?.()
@@ -504,7 +496,7 @@ function AttendanceSummarySheet({
     <BottomSheet
       isOpen={isOpen}
       onClose={onClose}
-      title={isRu ? 'Посещаемость' : 'Davomat'}
+      title={t('teacherHome.attendance')}
     >
       <div className="space-y-4">
         <CardInset className="flex items-center justify-between !p-2">
@@ -512,7 +504,7 @@ function AttendanceSummarySheet({
             type="button"
             onClick={() => shiftMonth(-1)}
             className="m3-btn-icon"
-            aria-label={isRu ? 'Предыдущий месяц' : 'Oldingi oy'}
+            aria-label={t('teacherHome.prevMonth')}
           >
             <ChevronRight size={20} className="rotate-180" />
           </button>
@@ -523,7 +515,7 @@ function AttendanceSummarySheet({
             type="button"
             onClick={() => shiftMonth(1)}
             className="m3-btn-icon"
-            aria-label={isRu ? 'Следующий месяц' : 'Keyingi oy'}
+            aria-label={t('teacherHome.nextMonth')}
           >
             <ChevronRight size={20} />
           </button>
@@ -532,7 +524,7 @@ function AttendanceSummarySheet({
         {!groupAttendance?.length ? (
           <EmptyState
             icon={CalendarDays}
-            title={isRu ? 'Нет данных за этот месяц' : "Bu oy uchun ma'lumot yo'q"}
+            title={t('teacherHome.noMonthData')}
           />
         ) : (
           <ListGroup>
@@ -579,7 +571,7 @@ function AttendanceSummarySheet({
                     <div className="border-t border-outline-variant/40 bg-surface-container px-4 py-2 divide-y divide-outline-variant/25">
                       {!ga.students?.length ? (
                         <p className="text-m3-body-sm text-on-surface-variant text-center py-3">
-                          {isRu ? 'Нет записанных учеников' : "Yozilgan talabalar yo'q"}
+                          {t('teacherHome.noEnrolledStudents')}
                         </p>
                       ) : (
                         ga.students.map((student) => {
@@ -627,7 +619,6 @@ function AttendanceSummarySheet({
 export default function TeacherDashboard() {
   const { user, haptic, openTelegramLink, showConfirm } = useTelegram()
   const { t, lang } = useI18n()
-  const isRu = lang === 'ru'
   const navigate = useNavigate()
   const { showSnackbar } = useSnackbar()
 
@@ -640,8 +631,11 @@ export default function TeacherDashboard() {
   const [payingPaymentId, setPayingPaymentId] = useState(null)
 
   const [nowRef] = useState(() => new Date())
-  const [attendanceMonth, setAttendanceMonth] = useState(() => nowRef.getMonth() + 1)
-  const [attendanceYear, setAttendanceYear] = useState(() => nowRef.getFullYear())
+  const zonedNow = getZonedNowParts()
+  const heroMonth = zonedNow.month
+  const heroYear = zonedNow.year
+  const [attendanceMonth, setAttendanceMonth] = useState(() => zonedNow.month)
+  const [attendanceYear, setAttendanceYear] = useState(() => zonedNow.year)
 
   const telegramId = user?.id
   const {
@@ -650,7 +644,7 @@ export default function TeacherDashboard() {
     isError: dashError,
     error: dashErrorObj,
     refetch: refetchDash,
-  } = useTeacherDashboard(telegramId, attendanceMonth, attendanceYear)
+  } = useTeacherDashboard(telegramId, heroMonth, heroYear)
   const {
     data: groups,
     isLoading: loadingGroups,
@@ -671,18 +665,24 @@ export default function TeacherDashboard() {
 
   const currentMonthPayments = useMemo(() => {
     return (payments || []).filter(
-      (p) => Number(p.period_month) === attendanceMonth && Number(p.period_year) === attendanceYear
+      (p) => Number(p.period_month) === heroMonth && Number(p.period_year) === heroYear
     )
-  }, [payments, attendanceMonth, attendanceYear])
+  }, [payments, heroMonth, heroYear])
 
-  const earnedThisMonth = currentMonthPayments
-    .filter((p) => p.status === 'paid')
-    .reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+  const earnedThisMonth = currentMonthPayments.reduce((sum, p) => {
+    if (p.status === 'paid') return sum + (Number(p.amount) || 0)
+    if (p.status === 'partial') return sum + (Number(p.paid_amount) || 0)
+    return sum
+  }, 0)
 
   const unpaidThisMonth = currentMonthPayments.filter(
     (p) => p.status === 'unpaid' || p.status === 'partial'
   )
-  const debtThisMonth = unpaidThisMonth.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+  const debtThisMonth = unpaidThisMonth.reduce((sum, p) => {
+    const invoice = Number(p.amount) || 0
+    const paid = Number(p.paid_amount) || 0
+    return sum + Math.max(invoice - paid, 0)
+  }, 0)
 
   const allUnpaidPayments = useMemo(
     () => (payments || []).filter((p) => p.status === 'unpaid' || p.status === 'partial'),
@@ -694,15 +694,10 @@ export default function TeacherDashboard() {
     ? Math.round((currentMonthPayments.filter((p) => p.status === 'paid').length / currentMonthPayments.length) * 100)
     : 0
 
-  const monthName = new Date(attendanceYear, attendanceMonth - 1, 1).toLocaleString(
-    isRu ? 'ru-RU' : 'uz-UZ',
-    { month: 'long' }
-  )
-  const todayLabel = nowRef.toLocaleDateString(isRu ? 'ru-RU' : 'uz-UZ', {
-    day: 'numeric',
-    month: 'short',
-  })
-  const firstName = user?.first_name || (isRu ? 'Преподаватель' : "O'qituvchi")
+  const monthName = getZonedMonthLabel(heroMonth, lang, 'long')
+  const attendanceMonthName = getZonedMonthLabel(attendanceMonth, lang, 'long')
+  const todayLabel = formatZonedDate(nowRef, lang, { day: 'numeric', month: 'short' })
+  const firstName = user?.first_name || t('teacherHome.teacherFallback')
   const recentGroups = (groups || []).slice(0, 3)
 
   // Pick the most relevant lesson for 1-tap attendance from the hero SplitButton
@@ -741,12 +736,14 @@ export default function TeacherDashboard() {
   const getSessionBadgeClass = (status) => {
     if (status === 'done') return 'badge-paid'
     if (status === 'ongoing') return 'badge-partial'
+    if (status === 'pending_review') return 'badge-debt'
     return 'badge-upcoming'
   }
 
   const getSessionStatusLabel = (status) => {
     if (status === 'done') return t('common.done')
     if (status === 'ongoing') return t('common.inProgress')
+    if (status === 'pending_review') return t('common.pendingReview')
     return t('common.upcoming')
   }
 
@@ -760,7 +757,7 @@ export default function TeacherDashboard() {
     if (busySessionId) return
     if (action === 'delete') {
       const confirmed = await showConfirm(
-        isRu ? 'Удалить этот урок?' : "Bu darsni o'chirmoqchimisiz?"
+        t('teacherHome.deleteLessonConfirm')
       )
       if (!confirmed) return
     }
@@ -772,13 +769,13 @@ export default function TeacherDashboard() {
         await updateSessionMutation.mutateAsync({ sessionId, status: 'done' })
         showSnackbar({
           variant: 'success',
-          message: isRu ? 'Урок отмечен завершённым' : 'Dars yakunlandi',
+          message: t('teacherHome.lessonDone'),
         })
       } else {
         await deleteSessionMutation.mutateAsync({ sessionId, telegramId })
         showSnackbar({
           variant: 'info',
-          message: isRu ? 'Урок удалён' : "Dars o'chirildi",
+          message: t('teacherHome.lessonDeleted'),
         })
       }
       haptic?.success?.()
@@ -787,8 +784,8 @@ export default function TeacherDashboard() {
       haptic?.error?.()
       showSnackbar({
         variant: 'error',
-        message: err?.message || (isRu ? 'Не удалось выполнить действие' : 'Xatolik yuz berdi'),
-        actionLabel: isRu ? 'Повторить' : 'Qayta',
+        message: err?.message || t('teacherHome.actionError'),
+        actionLabel: t('common.retryShort'),
         onAction: () => handleOverdueAction(sessionId, action),
       })
     } finally {
@@ -807,15 +804,15 @@ export default function TeacherDashboard() {
         haptic?.success?.()
         showSnackbar({
           variant: 'success',
-          message: isRu ? 'Напоминание отправлено через бот' : 'Eslatma bot orqali yuborildi',
+          message: t('teacherHome.remindSent'),
         })
       } else if (payment.student?.username) {
         const cleanUsername = payment.student.username.replace(/^@/, '')
         haptic?.warning?.()
         showSnackbar({
           variant: 'warning',
-          message: isRu ? 'Ученик не запускал бот — откройте чат' : "O'quvchi botni boshlamagan",
-          actionLabel: isRu ? 'Чат' : 'Chat',
+          message: t('teacherHome.remindNoBot'),
+          actionLabel: t('common.chat'),
           onAction: () => openTelegramLink(`https://t.me/${cleanUsername}`),
           duration: 5000,
         })
@@ -827,15 +824,15 @@ export default function TeacherDashboard() {
         haptic?.warning?.()
         showSnackbar({
           variant: 'info',
-          message: isRu ? 'Текст напоминания скопирован' : 'Eslatma matni nusxalandi',
+          message: t('teacherHome.remindCopied'),
         })
       }
     } catch (err) {
       haptic?.error?.()
       showSnackbar({
         variant: 'error',
-        message: err?.message || (isRu ? 'Не удалось отправить напоминание' : "Eslatma yuborib bo'lmadi"),
-        actionLabel: isRu ? 'Повторить' : 'Qayta',
+        message: err?.message || t('teacherHome.remindError'),
+        actionLabel: t('common.retryShort'),
         onAction: () => handleRemindPayment(payment),
       })
     } finally {
@@ -847,9 +844,7 @@ export default function TeacherDashboard() {
     if (!payment?.id || payingPaymentId) return
     const name = `${payment.student?.first_name || ''} ${payment.student?.last_name || ''}`.trim() || t('common.noName')
     const confirmed = await showConfirm(
-      isRu
-        ? `Отметить оплату ${formatUZS(payment.amount)} от ${name}?`
-        : `${name} dan ${formatUZS(payment.amount)} to'lovini tasdiqlaysizmi?`
+      t('teacherHome.markPaidConfirm', { name, amount: formatUZS(payment.amount, false, lang) })
     )
     if (!confirmed) return
 
@@ -860,7 +855,7 @@ export default function TeacherDashboard() {
       haptic?.success?.()
       showSnackbar({
         variant: 'success',
-        message: isRu ? 'Оплата подтверждена' : "To'lov tasdiqlandi",
+        message: t('teacherHome.paymentConfirmed'),
       })
       refetchPayments()
       refetchDash()
@@ -868,7 +863,7 @@ export default function TeacherDashboard() {
       haptic?.error?.()
       showSnackbar({
         variant: 'error',
-        message: err?.message || (isRu ? 'Не удалось отметить оплату' : "To'lovni tasdiqlab bo'lmadi"),
+        message: err?.message || t('teacherHome.markPaidError'),
       })
     } finally {
       setPayingPaymentId(null)
@@ -899,19 +894,19 @@ export default function TeacherDashboard() {
   const fabActions = [
     {
       key: 'group',
-      label: isRu ? 'Новая группа' : 'Yangi guruh',
+      label: t('teacherHome.newGroup'),
       icon: Layers,
       onClick: () => setShowCreate(true),
     },
     {
       key: 'student',
-      label: isRu ? 'Добавить ученика' : "O'quvchi qo'shish",
+      label: t('teacherHome.addStudent'),
       icon: UserPlus,
       onClick: () => navigate('/teacher/add-student'),
     },
     {
       key: 'schedule',
-      label: isRu ? 'Открыть расписание' : 'Dars jadvali',
+      label: t('teacherHome.openSchedule'),
       icon: CalendarDays,
       onClick: () => navigate('/teacher/schedule'),
     },
@@ -920,19 +915,19 @@ export default function TeacherDashboard() {
   const primaryActionMenu = [
     {
       key: 'finance',
-      label: isRu ? 'Должники и оплаты' : "Qarzdorlar va to'lovlar",
+      label: t('teacherHome.debtorsAndPayments'),
       icon: Wallet,
       onClick: () => navigate('/teacher/finance'),
     },
     {
       key: 'add-student',
-      label: isRu ? 'Добавить ученика' : "O'quvchi qo'shish",
+      label: t('teacherHome.addStudent'),
       icon: UserPlus,
       onClick: () => navigate('/teacher/add-student'),
     },
     {
       key: 'new-group',
-      label: isRu ? 'Создать группу' : 'Yangi guruh yaratish',
+      label: t('teacherHome.createGroupAction'),
       icon: Plus,
       onClick: () => setShowCreate(true),
     },
@@ -945,7 +940,7 @@ export default function TeacherDashboard() {
           <div className="min-w-0">
             <p className="text-m3-label-md text-primary capitalize">{todayLabel}</p>
             <h1 className="m3-display-md truncate">
-              {isRu ? `Привет, ${firstName}` : `Salom, ${firstName}`}
+              {t('teacherHome.hello', { name: firstName })}
             </h1>
           </div>
           <button
@@ -967,22 +962,37 @@ export default function TeacherDashboard() {
           <Banner
             variant="error"
             icon={AlertCircle}
-            title={isRu ? 'Не удалось загрузить данные' : "Ma'lumotlarni yuklab bo'lmadi"}
-            description={dashErrorObj?.message || (isRu ? 'Проверьте соединение и попробуйте снова.' : "Internet aloqasini tekshiring va qayta urinib ko'ring.")}
-            actionLabel={isRu ? 'Повторить' : 'Qayta urinish'}
+            title={t('teacherHome.loadDashError')}
+            description={dashErrorObj?.message || t('teacherHome.loadDashHint')}
+            actionLabel={t('common.retry')}
             onAction={handleRetryAll}
           />
         ) : (
           <div className="space-y-4">
             {/* Subscription status banner */}
-            {dash?.subscription?.status === 'expired' && (
+            {getSubscriptionAccess(dash?.subscription) === 'expired' && (
               <Banner
                 className="stagger-item"
                 variant="error"
                 icon={AlertCircle}
-                title={isRu ? 'Подписка истекла' : 'Obunangiz tugagan'}
-                description={isRu ? 'Продлите тариф, чтобы создавать группы, уроки и учеников.' : "Guruh, dars va o'quvchi qo'shish uchun obunani uzaytiring."}
-                actionLabel={isRu ? 'Оплатить подписку' : "Obunani to'lash"}
+                title={t('subscription.expiredTitle')}
+                description={t('subscription.expiredBanner')}
+                actionLabel={t('subscription.renew')}
+                onAction={() => {
+                  haptic?.selection?.()
+                  navigate('/teacher/subscription')
+                }}
+              />
+            )}
+
+            {getSubscriptionAccess(dash?.subscription) === 'grace' && (
+              <Banner
+                className="stagger-item"
+                variant="warning"
+                icon={AlertCircle}
+                title={t('subscription.graceTitle')}
+                description={t('subscription.graceBanner', { days: dash?.subscription?.graceDaysLeft || 0 })}
+                actionLabel={t('subscription.extend')}
                 onAction={() => {
                   haptic?.selection?.()
                   navigate('/teacher/subscription')
@@ -995,9 +1005,9 @@ export default function TeacherDashboard() {
                 className="stagger-item"
                 variant={subscriptionDaysLeft <= 1 ? 'error' : 'warning'}
                 icon={AlertCircle}
-                title={isRu ? `Подписка истекает через ${subscriptionDaysLeft} дн.` : `Obunangiz ${subscriptionDaysLeft} kundan so'ng tugaydi`}
-                description={isRu ? 'Продлите заранее, чтобы не прерывать занятия.' : "Darslar to'xtab qolmasligi uchun oldindan uzaytiring."}
-                actionLabel={isRu ? 'Продлить' : 'Uzaytirish'}
+                title={t('teacherHome.expiringTitle', { days: subscriptionDaysLeft })}
+                description={t('teacherHome.expiringHint')}
+                actionLabel={t('subscription.extend')}
                 onAction={() => {
                   haptic?.selection?.()
                   navigate('/teacher/subscription')
@@ -1018,14 +1028,14 @@ export default function TeacherDashboard() {
                 >
                   <div className="flex flex-wrap items-center gap-2 mb-1">
                     <span className="text-m3-label-md text-on-surface-variant capitalize">
-                      {isRu ? `Доход · ${monthName}` : `Daromad · ${monthName}`}
+                      {t('teacherHome.revenueMonth', { month: monthName })}
                     </span>
                     <span className="badge-upcoming tabular-nums">
                       {overallPaymentPercent}%
                     </span>
                   </div>
-                  <p className="text-m3-display-fin text-on-surface tabular-nums truncate">
-                    {loadingPayments && !payments ? '—' : formatUZS(earnedThisMonth)}
+                  <p className="text-[26px] leading-8 font-extrabold tracking-tight text-on-surface tabular-nums whitespace-nowrap">
+                    {loadingPayments && !payments ? '—' : formatUZS(earnedThisMonth, false, lang)}
                   </p>
                 </button>
 
@@ -1048,7 +1058,7 @@ export default function TeacherDashboard() {
                     />
                   </svg>
                   <span className="text-[10px] font-semibold text-on-surface-variant">
-                    {isRu ? '7 дней' : '7 kun'}
+                    {t('teacherHome.last7Days')}
                   </span>
                 </div>
               </div>
@@ -1063,10 +1073,10 @@ export default function TeacherDashboard() {
                   className="m3-press flex-1 text-left min-w-0 rounded-md"
                 >
                   <p className="text-m3-label-sm text-on-surface-variant truncate">
-                    {isRu ? 'Ожидается' : 'Kutilmoqda'}
+                    {t('teacherHome.expected')}
                   </p>
                   <p className="text-m3-title-sm text-on-surface tabular-nums truncate mt-0.5">
-                    {formatUZS(debtThisMonth)}
+                    {formatUZS(debtThisMonth, false, lang)}
                   </p>
                 </button>
                 <span className="w-px h-9 bg-outline-variant/60 shrink-0" aria-hidden="true" />
@@ -1079,10 +1089,10 @@ export default function TeacherDashboard() {
                   className="m3-press flex-1 text-left min-w-0 rounded-md"
                 >
                   <p className="text-m3-label-sm text-on-surface-variant truncate">
-                    {isRu ? 'Должники' : 'Qarzdorlar'}
+                    {t('teacherHome.debtors')}
                   </p>
                   <p className={`text-m3-title-sm tabular-nums truncate mt-0.5 ${unpaidThisMonth.length > 0 ? 'text-error' : 'text-on-surface'}`}>
-                    {unpaidThisMonth.length} {isRu ? 'уч.' : "o'q."}
+                    {t('common.paymentsCount', { count: unpaidThisMonth.length })}
                   </p>
                 </button>
               </CardInset>
@@ -1092,10 +1102,10 @@ export default function TeacherDashboard() {
                 icon={CheckCircle2}
                 label={
                   primaryTodaySession
-                    ? (isRu ? 'Отметить посещаемость' : 'Davomat olish')
-                    : (isRu ? 'Открыть расписание' : 'Jadvalni ochish')
+                    ? t('teacherHome.markAttendance')
+                    : t('teacherHome.openScheduleCta')
                 }
-                menuLabel={isRu ? 'Другие действия' : 'Boshqa amallar'}
+                menuLabel={t('teacherHome.moreActions')}
                 onClick={() => {
                   haptic?.medium?.()
                   if (primaryTodaySession) {
@@ -1113,7 +1123,7 @@ export default function TeacherDashboard() {
               <section className="m3-banner-warning stagger-item">
                 <h2 className="text-m3-title-sm flex items-center gap-2">
                   <AlertTriangle size={18} className="shrink-0" aria-hidden="true" />
-                  <span>{isRu ? 'Просроченные уроки' : "O'tib ketgan darslar"}</span>
+                  <span>{t('teacherHome.overdueLessons')}</span>
                 </h2>
                 <div className="space-y-2">
                   {dash.overdueSessions.map((session) => {
@@ -1127,13 +1137,11 @@ export default function TeacherDashboard() {
                           <p className="text-m3-body-md font-semibold text-on-surface truncate">
                             {session.groups?.name}
                           </p>
-                          <p className="text-m3-body-sm text-on-surface-variant truncate">
-                            {new Date(session.scheduled_at).toLocaleString(isRu ? 'ru-RU' : 'uz-UZ', {
-                              day: 'numeric',
-                              month: 'short',
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
+                          <p className="text-m3-body-sm text-on-surface-variant">
+                            {formatZonedDate(session.scheduled_at, lang, { day: 'numeric', month: 'short' })}
+                            {' · '}
+                            {formatZonedTime(session.scheduled_at, lang)}
+                            {session.status === 'pending_review' ? ` · ${t('common.pendingReview')}` : ''}
                           </p>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
@@ -1144,13 +1152,13 @@ export default function TeacherDashboard() {
                             disabled={Boolean(busySessionId) && !isBusy}
                             onClick={() => handleOverdueAction(session.id, 'done')}
                           >
-                            {isRu ? 'Готово' : 'Tugadi'}
+                            {session.status === 'pending_review' ? t('common.confirm') : t('common.done')}
                           </Button>
                           <button
                             type="button"
                             disabled={Boolean(busySessionId)}
                             onClick={() => handleOverdueAction(session.id, 'delete')}
-                            aria-label={isRu ? 'Удалить урок' : "Darsni o'chirish"}
+                            aria-label={t('teacherHome.deleteLesson')}
                             className="m3-btn-icon !bg-transparent text-error"
                           >
                             <Trash2 size={18} />
@@ -1175,7 +1183,7 @@ export default function TeacherDashboard() {
                     navigate('/teacher/schedule')
                   }}
                 >
-                  {isRu ? 'Расписание' : 'Jadval'}
+                  {t('teacherHome.schedule')}
                 </Button>
               </div>
 
@@ -1199,10 +1207,7 @@ export default function TeacherDashboard() {
                             {session.group?.name}
                           </p>
                           <p className="text-m3-body-sm text-on-surface-variant truncate tabular-nums">
-                            {new Date(session.scheduled_at).toLocaleTimeString(isRu ? 'ru-RU' : 'uz-UZ', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
+                            {formatZonedTime(session.scheduled_at, lang)}
                             {session.group?.subject ? ` · ${session.group.subject}` : ''}
                           </p>
                         </div>
@@ -1218,7 +1223,7 @@ export default function TeacherDashboard() {
                 <Card>
                   <EmptyState
                     icon={CalendarDays}
-                    title={isRu ? 'Сегодня занятий нет' : "Bugun darslar yo'q"}
+                    title={t('teacherHome.noLessonsToday')}
                     action={(
                       <Button
                         variant="tonal"
@@ -1228,7 +1233,7 @@ export default function TeacherDashboard() {
                           navigate('/teacher/schedule')
                         }}
                       >
-                        {isRu ? 'Добавить занятие' : "Dars qo'shish"}
+                        {t('teacherHome.addLesson')}
                       </Button>
                     )}
                   />
@@ -1241,11 +1246,11 @@ export default function TeacherDashboard() {
               <div className="section-header">
                 <div className="flex items-center gap-2 min-w-0">
                   <h2 className="section-title truncate">
-                    {isRu ? 'Должники' : 'Qarzdorlar'}
+                    {t('teacherHome.debtors')}
                   </h2>
                   {allUnpaidPayments.length > 0 && (
                     <span className="badge-debt tabular-nums">
-                      {formatUZS(totalDebtAll, true)}
+                      {formatUZS(totalDebtAll, true, lang)}
                     </span>
                   )}
                 </div>
@@ -1265,8 +1270,8 @@ export default function TeacherDashboard() {
                 <Banner
                   variant="error"
                   icon={AlertCircle}
-                  title={isRu ? 'Не удалось загрузить оплаты' : "To'lovlarni yuklab bo'lmadi"}
-                  actionLabel={isRu ? 'Повторить' : 'Qayta urinish'}
+                  title={t('teacherHome.loadPaymentsError')}
+                  actionLabel={t('common.retry')}
                   onAction={() => refetchPayments()}
                 />
               ) : loadingPayments && !payments ? (
@@ -1278,8 +1283,8 @@ export default function TeacherDashboard() {
                 <Card>
                   <EmptyState
                     icon={CheckCircle2}
-                    title={isRu ? 'Должников нет' : "Qarzdorlar yo'q"}
-                    description={isRu ? 'Все текущие счета оплачены.' : "Barcha to'lovlar amalga oshirilgan."}
+                    title={t('teacherHome.noDebtors')}
+                    description={t('teacherHome.allPaid')}
                   />
                 </Card>
               ) : (
@@ -1296,7 +1301,7 @@ export default function TeacherDashboard() {
                             {studentName}
                           </p>
                           <p className="text-m3-body-sm text-error font-semibold tabular-nums truncate">
-                            {formatUZS(payment.amount)}
+                            {formatUZS(payment.amount, false, lang)}
                             {payment.group?.name ? ` · ${payment.group.name}` : ''}
                           </p>
                         </div>
@@ -1313,7 +1318,7 @@ export default function TeacherDashboard() {
                           <button
                             type="button"
                             disabled={isReminding || isPaying}
-                            aria-label={isRu ? 'Отметить оплату' : "To'landi"}
+                            aria-label={t('teacherHome.markPaid')}
                             onClick={() => handleQuickMarkPaid(payment)}
                             className="m3-btn-icon bg-success-container text-on-success-container"
                           >
@@ -1368,7 +1373,7 @@ export default function TeacherDashboard() {
                             {group.name}
                           </p>
                           <p className="text-m3-body-sm text-on-surface-variant truncate">
-                            {group.subject} · {group.group_members?.[0]?.count ?? 0} {isRu ? 'уч.' : "o'q."}
+                            {group.subject} · {group.group_members?.[0]?.count ?? 0} {t('common.studentShort')}
                           </p>
                         </div>
                         <span className={`${getPaidBadgeClass(group.paidPercent ?? 0)} tabular-nums`}>
@@ -1382,11 +1387,11 @@ export default function TeacherDashboard() {
                 <Card>
                   <EmptyState
                     icon={Layers}
-                    title={isRu ? 'Групп пока нет' : 'Hali guruhlar yaratilmadi'}
+                    title={t('teacherHome.noGroups')}
                     action={(
                       <Button variant="tonal" size="sm" onClick={() => setShowCreate(true)}>
                         <Plus size={16} />
-                        {isRu ? 'Создать группу' : 'Guruh yaratish'}
+                        {t('teacherHome.createGroup')}
                       </Button>
                     )}
                   />
@@ -1431,16 +1436,12 @@ export default function TeacherDashboard() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-m3-title-sm text-on-surface capitalize truncate">
-                    {isRu ? `Посещаемость · ${monthName}` : `Davomat · ${monthName}`}
+                    {t('teacherHome.attendanceMonth', { month: attendanceMonthName })}
                   </p>
                   <p className="text-m3-body-sm text-on-surface-variant mt-0.5 text-balance-safe">
                     {dash?.attendanceTotalRecords > 0
-                      ? (isRu
-                        ? `${dash.attendancePresent} из ${dash.attendanceTotalRecords} отметок`
-                        : `${dash.attendanceTotalRecords} tadan ${dash.attendancePresent} tasi kelgan`)
-                      : (isRu
-                        ? 'Пока нет отметок за этот месяц'
-                        : "Bu oy uchun hali davomat yo'q")}
+                      ? t('teacherHome.attendanceMarks', { present: dash.attendancePresent, total: dash.attendanceTotalRecords })
+                      : t('teacherHome.noAttendanceMonth')}
                   </p>
                 </div>
                 <ChevronRight size={20} className="text-on-surface-variant shrink-0" aria-hidden="true" />
@@ -1451,7 +1452,7 @@ export default function TeacherDashboard() {
             <section className="stagger-item">
               <div className="section-header">
                 <h2 className="section-title">
-                  {isRu ? 'Ближайшие задания' : 'Yaqindagi vazifalar'}
+                  {t('teacherHome.upcomingHomework')}
                 </h2>
               </div>
               {dash?.upcomingHomeworks?.length > 0 ? (
@@ -1479,10 +1480,7 @@ export default function TeacherDashboard() {
                         trailing={(
                           <span className="badge-debt tabular-nums">
                             <Clock size={11} />
-                            {new Date(hw.due_at).toLocaleDateString(isRu ? 'ru-RU' : 'uz-UZ', {
-                              day: 'numeric',
-                              month: 'short',
-                            })}
+                            {formatZonedDate(hw.due_at, lang, { day: 'numeric', month: 'short' })}
                           </span>
                         )}
                         showChevron
@@ -1494,7 +1492,7 @@ export default function TeacherDashboard() {
                 <Card>
                   <EmptyState
                     icon={BookOpen}
-                    title={isRu ? 'Нет заданий со сроком сдачи' : "Muddati bor vazifalar yo'q"}
+                    title={t('teacherHome.noHomeworkDue')}
                   />
                 </Card>
               )}
@@ -1505,8 +1503,8 @@ export default function TeacherDashboard() {
 
       <FabMenu
         actions={fabActions}
-        label={isRu ? 'Быстрые действия' : 'Tezkor amallar'}
-        closeLabel={isRu ? 'Закрыть меню' : 'Menyuni yopish'}
+        label={t('teacherHome.quickActions')}
+        closeLabel={t('teacherHome.closeMenu')}
         haptic={haptic}
       />
 
@@ -1545,7 +1543,7 @@ export default function TeacherDashboard() {
       <BottomSheet
         isOpen={Boolean(selectedHomework)}
         onClose={() => setSelectedHomework(null)}
-        title={isRu ? 'Детали задания' : 'Vazifa tafsilotlari'}
+        title={t('teacherHome.homeworkDetails')}
       >
         {selectedHomework && (
           <div className="space-y-4">
@@ -1558,10 +1556,7 @@ export default function TeacherDashboard() {
                 {selectedHomework.due_at && (
                   <span className="badge-debt tabular-nums">
                     <Clock size={12} />
-                    {new Date(selectedHomework.due_at).toLocaleDateString(isRu ? 'ru-RU' : 'uz-UZ', {
-                      day: 'numeric',
-                      month: 'long',
-                    })}
+                    {formatZonedDate(selectedHomework.due_at, lang, { day: 'numeric', month: 'long' })}
                   </span>
                 )}
               </div>
@@ -1569,10 +1564,10 @@ export default function TeacherDashboard() {
 
             <CardInset className="space-y-1">
               <p className="text-m3-label-sm text-on-surface-variant uppercase">
-                {isRu ? 'Описание' : 'Tavsif'}
+                {t('teacherHome.description')}
               </p>
               <p className="text-m3-body-md text-on-surface whitespace-pre-wrap leading-relaxed">
-                {selectedHomework.description || (isRu ? 'Описание отсутствует' : 'Tavsif mavjud emas')}
+                {selectedHomework.description || t('teacherHome.noDescription')}
               </p>
             </CardInset>
 
@@ -1584,7 +1579,7 @@ export default function TeacherDashboard() {
                 navigate(gid ? `/teacher/groups/${gid}` : '/teacher/groups')
               }}
             >
-              <span>{isRu ? 'Перейти в группу' : "Guruhga o'tish"}</span>
+              <span>{t('teacherHome.goToGroup')}</span>
               <ArrowRight size={18} />
             </Button>
           </div>

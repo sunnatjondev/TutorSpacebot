@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { CalendarDays, CheckCircle, CheckCircle2, Circle, FileText, Save, Trash2, UserPlus } from 'lucide-react'
+import { CalendarDays, CheckCircle, CheckCircle2, Circle, FileText, Link2Off, Save, Trash2, UserPlus } from 'lucide-react'
 import { Avatar } from '../../../components/ui/Avatar'
 import { Modal } from '../../../components/ui/Modal'
 import { CustomDatePickerModal } from '../../../components/ui/CustomDatePickerModal'
@@ -8,6 +8,16 @@ import { fetchGroupDayAttendance } from '../../../lib/backend'
 import { useSaveAttendance } from '../../../hooks/api/useGroups'
 import { useCreateSession, useUpdateSession } from '../../../hooks/api/useTeacher'
 import { displayStudentName, getDayDates, getLocalDateKey } from './dateUtils.js'
+import {
+  formatZonedDate,
+  getZonedParts,
+  getZonedWeekStartKey,
+  getZonedWeekdayIndex,
+  hasJoinedBySessionDate,
+  parseClockPart,
+  zonedWallTimeToUtc,
+} from '../../../utils/timezone.js'
+import { subscriptionErrorMessage } from '../../../utils/subscriptionErrors.js'
 
 const DAY_KEYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']
 
@@ -18,6 +28,7 @@ export function AttendanceSection({
   userId,
   onCopyParentInvite,
   onRemoveStudent,
+  onUnlinkStudent,
   onAttendanceChanged,
   haptic,
   showAlert,
@@ -29,10 +40,7 @@ export function AttendanceSection({
   const updateSessionMutation = useUpdateSession()
 
   const [attendanceBaseDate, setAttendanceBaseDate] = useState(() => new Date())
-  const [selectedDayIndex, setSelectedDayIndex] = useState(() => {
-    const d = new Date().getDay()
-    return d === 0 ? 6 : d - 1
-  })
+  const [selectedDayIndex, setSelectedDayIndex] = useState(() => getZonedWeekdayIndex(new Date()))
   const [showDatePicker, setShowDatePicker] = useState(false)
 
   const [allGroupSessions, setAllGroupSessions] = useState([])
@@ -135,13 +143,7 @@ export function AttendanceSection({
     if (!sessionId) return
     setSavingNotes(true)
 
-    let weekStartKey = null
-    if (selectedAttendanceDate) {
-      const day = selectedAttendanceDate.getDay()
-      const monday = new Date(selectedAttendanceDate)
-      monday.setDate(selectedAttendanceDate.getDate() - ((day === 0 ? 7 : day) - 1))
-      weekStartKey = monday.getTime()
-    }
+    const weekStartKey = selectedAttendanceDate ? getZonedWeekStartKey(selectedAttendanceDate) : null
 
     try {
       await updateSessionMutation.mutateAsync({
@@ -153,7 +155,7 @@ export function AttendanceSection({
       setAllGroupSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, notes: sessionNotes } : s)))
       haptic?.success()
     } catch {
-      await showAlert(lang === 'ru' ? 'Ошибка при сохранении заметок' : 'Qaydlarni saqlashda xatolik yuz berdi')
+      await showAlert(t('errors.generic'))
     } finally {
       setSavingNotes(false)
     }
@@ -162,13 +164,12 @@ export function AttendanceSection({
   const handleConfirmCreateSession = async () => {
     setCreatingSession(true)
     haptic?.medium()
-    const scheduledAt = new Date(lessonDate)
-    scheduledAt.setHours(Number(lessonHour) || 9, Number(lessonMinute) || 0, 0, 0)
-
-    const day = scheduledAt.getDay()
-    const monday = new Date(scheduledAt)
-    monday.setDate(scheduledAt.getDate() - ((day === 0 ? 7 : day) - 1))
-    const weekStartKey = monday.getTime()
+    const scheduledAt = zonedWallTimeToUtc(
+      lessonDate,
+      parseClockPart(lessonHour, 9),
+      parseClockPart(lessonMinute, 0),
+    )
+    const weekStartKey = getZonedWeekStartKey(scheduledAt)
 
     try {
       await createSessionMutation.mutateAsync({
@@ -180,16 +181,12 @@ export function AttendanceSection({
       })
       haptic?.success()
       setAttendanceBaseDate(scheduledAt)
-      const weekday = scheduledAt.getDay()
-      setSelectedDayIndex(weekday === 0 ? 6 : weekday - 1)
+      setSelectedDayIndex(getZonedWeekdayIndex(scheduledAt))
       setShowCreateSessionModal(false)
       await loadGroupAttendance()
       onAttendanceChanged?.()
     } catch (err) {
-      const msg = err.message === 'subscription_expired'
-        ? (lang === 'ru' ? 'Срок подписки истёк! Продлите подписку для создания урока.' : 'Obuna muddati tugagan! Dars yaratish uchun obunangizni uzaytiring.')
-        : (err.message || (lang === 'ru' ? 'Ошибка при создании урока' : 'Dars yaratishda xatolik yuz berdi'))
-      await showAlert(msg)
+      await showAlert(subscriptionErrorMessage(err, t) || t('errors.generic'))
     } finally {
       setCreatingSession(false)
     }
@@ -205,11 +202,13 @@ export function AttendanceSection({
   const handleMarkAllPresent = async () => {
     haptic?.medium()
     if (!sessionId) {
-      await showAlert(lang === 'ru' ? 'Сначала создайте урок для этой даты!' : 'Iltimos, avval ushbu sana uchun dars yarating!')
+      await showAlert(t('groupDetail.createLessonFirst'))
       return
     }
 
-    const unMarkedStudents = students.filter((s) => !attendance[s.id])
+    const unMarkedStudents = students.filter((s) => (
+      !attendance[s.id] && hasJoinedBySessionDate(s.joined_at, selectedAttendanceDate || activeSession?.scheduled_at)
+    ))
     if (!unMarkedStudents.length) return
 
     const prevMap = {}
@@ -231,14 +230,14 @@ export function AttendanceSection({
     } catch (err) {
       setLocalAttendance(sessionId, prevMap)
       console.error('[Attendance] save all error:', err)
-      await showAlert("Yo'qlamalarni saqlab bo'lmadi")
+      await showAlert(subscriptionErrorMessage(err, t))
     }
   }
 
   const toggleAttendance = async (studentId) => {
     haptic?.light()
     if (!sessionId) {
-      await showAlert(lang === 'ru' ? 'Сначала создайте урок для этой даты!' : 'Iltimos, avval ushbu sana uchun dars yarating!')
+      await showAlert(t('groupDetail.createLessonFirst'))
       return
     }
 
@@ -253,19 +252,35 @@ export function AttendanceSection({
     } catch (err) {
       setLocalAttendance(sessionId, { [studentId]: currentVal })
       console.error('[Attendance] save error:', err)
-      await showAlert("Yo'qlamani saqlab bo'lmadi: " + (err.message || err))
+      await showAlert(subscriptionErrorMessage(err, t))
     }
   }
 
   const noNameFallback = t('common.noName')
-  const selectedDateEnd = selectedAttendanceDate ? new Date(selectedAttendanceDate) : null
-  if (selectedDateEnd) selectedDateEnd.setHours(23, 59, 59, 999)
 
-  const visibleStudents = students.filter((student) => {
-    if (!student.joined_at || !selectedDateEnd) return true
-    return new Date(student.joined_at) <= selectedDateEnd
-  })
+  const visibleStudents = students.filter((student) => (
+    hasJoinedBySessionDate(student.joined_at, selectedAttendanceDate)
+  ))
   const showMarkAllBtn = visibleStudents.some((s) => !attendance[s.id])
+  const isPendingReview = activeSession?.status === 'pending_review'
+
+  const handleConfirmSessionDone = async () => {
+    if (!sessionId) return
+    haptic?.medium()
+    try {
+      await updateSessionMutation.mutateAsync({
+        sessionId,
+        status: 'done',
+        telegramId: userId,
+        weekStart: selectedAttendanceDate ? getZonedWeekStartKey(selectedAttendanceDate) : null,
+      })
+      setAllGroupSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, status: 'done' } : s)))
+      haptic?.success()
+      onAttendanceChanged?.()
+    } catch (err) {
+      await showAlert(subscriptionErrorMessage(err, t))
+    }
+  }
 
   return (
     <>
@@ -274,7 +289,7 @@ export function AttendanceSection({
           <h3 className="m3-title-md !font-sans !text-base">{t('groupDetail.attendance')}</h3>
           <div className="flex items-center gap-2">
             <span className="px-3 py-1 text-xs font-bold rounded-full bg-primary-container text-on-primary-container">
-              {selectedAttendanceDate?.toLocaleDateString(lang === 'ru' ? 'ru-RU' : 'uz-UZ', { month: 'short', day: 'numeric' })}
+              {formatZonedDate(selectedAttendanceDate, lang, { month: 'short', day: 'numeric' })}
             </span>
             <button
               onClick={() => {
@@ -292,7 +307,7 @@ export function AttendanceSection({
           {DAY_KEYS.map((dayKey, idx) => {
             const date = attendanceDays[idx]
             const isSelected = idx === selectedDayIndex
-            const isToday = date.toDateString() === new Date().toDateString()
+            const isToday = getLocalDateKey(date) === getLocalDateKey(new Date())
             const hasLesson = allLessonDateKeys.has(getLocalDateKey(date))
 
             return (
@@ -314,7 +329,7 @@ export function AttendanceSection({
                   {t(`days.${dayKey}`)}
                 </span>
                 <span className={`text-sm font-bold ${isSelected ? 'text-on-primary' : 'text-on-surface'}`}>
-                  {date.getDate()}
+                  {getZonedParts(date).day}
                 </span>
                 {hasLesson ? (
                   <span
@@ -331,6 +346,19 @@ export function AttendanceSection({
         </div>
 
         {manageStudents && <div className="text-error text-xs font-semibold mb-3">{t('groupDetail.manageMode')}</div>}
+
+        {isPendingReview && sessionId && (
+          <div className="mb-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">
+            <p className="text-xs font-bold text-amber-700 dark:text-amber-300">{t('common.pendingReview')}</p>
+            <button
+              type="button"
+              onClick={handleConfirmSessionDone}
+              className="m3-btn-tonal w-full text-xs"
+            >
+              {t('common.confirmLessonDone')}
+            </button>
+          </div>
+        )}
 
         {attendanceError ? (
           <QueryErrorState
@@ -349,7 +377,7 @@ export function AttendanceSection({
               <CalendarDays size={28} className="text-on-primary-container" />
             </div>
             <p className="m3-body-lg mb-6 text-on-surface-variant">
-              {lang === 'ru' ? 'На эту дату урок не создан.' : 'Bu sana uchun dars yaratilmagan.'}
+              {t('groupDetail.noLessonOnDate')}
             </p>
             <button
               className="m3-btn-filled mx-auto"
@@ -358,12 +386,12 @@ export function AttendanceSection({
                 openCreateSessionModal()
               }}
             >
-              + {lang === 'ru' ? 'Создать урок' : 'Dars yaratish'}
+              + {t('groupDetail.createLesson')}
             </button>
           </div>
         ) : !visibleStudents.length ? (
           <div className="py-6 text-center text-on-surface-variant text-sm">
-            {lang === 'ru' ? 'В этот день в группе не было активных студентов' : "Bu kunda guruhda faol talabalar bo'lmagan"}
+            {t('groupDetail.noActiveStudents')}
           </div>
         ) : (
           <div className="space-y-3">
@@ -373,7 +401,7 @@ export function AttendanceSection({
                 className="w-full py-2.5 px-4 my-1 bg-primary-container/60 hover:bg-primary-container text-on-primary-container rounded-2xl text-xs font-bold border border-primary/30 flex items-center justify-center gap-2 active:scale-[0.98] transition-[transform,background-color] shadow-m3-elevation-1"
               >
                 <CheckCircle2 size={16} />
-                <span>{lang === 'ru' ? 'Отметить всех присутствующими' : 'Hammani bor deb belgilash'}</span>
+                <span>{t('groupDetail.markAllPresent')}</span>
               </button>
             )}
 
@@ -385,11 +413,20 @@ export function AttendanceSection({
                     <p className="font-semibold text-on-surface text-sm truncate">{displayStudentName(student.name, noNameFallback)}</p>
                     <p className="text-on-surface-variant text-[10px] truncate mt-0.5">
                       {student.username ? `@${student.username}` : '—'}
-                      {student.joined_at && ` • ${lang === 'ru' ? 'Вступил(а)' : "Qo'shilgan"}: ${new Date(student.joined_at).toLocaleDateString(lang === 'ru' ? 'ru-RU' : 'uz-UZ', { day: 'numeric', month: 'short' })}`}
+                      {student.joined_at && ` • ${t('groupDetail.joined')}: ${formatZonedDate(student.joined_at, lang, { day: 'numeric', month: 'short' })}`}
                     </p>
                   </div>
 
                   <div className="flex items-center gap-2.5 shrink-0">
+                    {manageStudents && (student.linked ?? Boolean(student.telegram_id)) && (
+                      <button
+                        onClick={() => onUnlinkStudent?.(student)}
+                        className="w-8 h-8 rounded-full bg-surface-high border border-outline-variant/40 flex items-center justify-center text-on-surface-variant active:scale-90 transition-transform"
+                        title={t('groupDetail.unlinkStudent')}
+                      >
+                        <Link2Off size={15} />
+                      </button>
+                    )}
                     {manageStudents && (
                       <button
                         onClick={() => onRemoveStudent(student.id)}
@@ -401,14 +438,14 @@ export function AttendanceSection({
                     <button
                       onClick={() => onCopyParentInvite(student.id)}
                       className="w-8 h-8 rounded-full bg-primary-container/70 hover:bg-primary-container flex items-center justify-center text-on-primary-container active:scale-90 transition-transform"
-                      title={lang === 'ru' ? 'Ссылка для родителей' : 'Ota-ona taklif havolasi'}
+                      title={t('groupDetail.parentInvite')}
                     >
                       <UserPlus size={14} />
                     </button>
                     <button
                       onClick={() => toggleAttendance(student.id)}
                       className="w-11 h-11 rounded-2xl flex items-center justify-center transition-transform duration-200 active:scale-90"
-                      title={attendance[student.id] ? (lang === 'ru' ? 'Присутствует' : 'Bor') : (lang === 'ru' ? 'Отсутствует' : "Yo'q")}
+                      title={attendance[student.id] ? t('groupDetail.present') : t('groupDetail.absent')}
                     >
                       {attendance[student.id] ? (
                         <CheckCircle size={28} className="text-success" />
@@ -428,13 +465,13 @@ export function AttendanceSection({
           <div className="mt-4 pt-4 border-t border-outline-variant/40">
             <label className="text-xs font-bold text-on-surface mb-2 flex items-center gap-1.5">
               <FileText size={15} className="text-primary" />
-              <span>{lang === 'ru' ? 'Заметки к уроку (темы, замечания)' : 'Dars qaydlari (mavzular, izohlar)'}</span>
+              <span>{t('groupDetail.lessonNotes')}</span>
             </label>
             <textarea
               className="m3-input !rounded-xl !h-24 !p-3.5 border !border-primary/30 text-sm resize-none focus:!border-primary"
               value={sessionNotes}
               onChange={(e) => setNoteDrafts((prev) => ({ ...prev, [sessionId]: e.target.value }))}
-              placeholder={lang === 'ru' ? 'Что проходили на уроке...' : "Darsda nima o'tildi..."}
+              placeholder={t('groupDetail.lessonNotesPlaceholder')}
             />
             <button
               className="mt-3 w-full py-3 rounded-xl bg-primary hover:opacity-95 text-on-primary text-xs font-bold active:scale-[0.98] transition-[transform,opacity] shadow-m3-elevation-1 disabled:opacity-50 flex items-center justify-center gap-2"
@@ -442,7 +479,7 @@ export function AttendanceSection({
               disabled={savingNotes}
             >
               <Save size={15} />
-              <span>{savingNotes ? (lang === 'ru' ? 'Сохранение...' : 'Saqlanmoqda...') : (lang === 'ru' ? 'Сохранить заметки' : 'Qaydlarni saqlash')}</span>
+              <span>{savingNotes ? t('groupDetail.saving') : t('groupDetail.saveNotes')}</span>
             </button>
           </div>
         )}
@@ -456,16 +493,15 @@ export function AttendanceSection({
         haptic={haptic}
         onSelectDate={(selected) => {
           setAttendanceBaseDate(selected)
-          const day = selected.getDay()
-          setSelectedDayIndex(day === 0 ? 6 : day - 1)
+          setSelectedDayIndex(getZonedWeekdayIndex(selected))
         }}
       />
 
-      <Modal isOpen={showCreateSessionModal} onClose={() => setShowCreateSessionModal(false)} title={lang === 'ru' ? 'Создать урок' : 'Dars yaratish'} closeOnBackdropClick={false}>
+      <Modal isOpen={showCreateSessionModal} onClose={() => setShowCreateSessionModal(false)} title={t('groupDetail.createLesson')} closeOnBackdropClick={false}>
         <div className="space-y-4">
           <div>
             <label className="mb-2 block text-sm font-semibold text-on-surface-variant">
-              {lang === 'ru' ? 'Дата урока' : 'Dars sanasi'}
+              {t('groupDetail.lessonDate')}
             </label>
             <button
               type="button"
@@ -476,7 +512,7 @@ export function AttendanceSection({
               className="m3-input w-full text-left flex items-center justify-between"
             >
               <span className="text-on-surface">
-                {`${String(lessonDate.getDate()).padStart(2, '0')}.${String(lessonDate.getMonth() + 1).padStart(2, '0')}.${lessonDate.getFullYear()}`}
+                {formatZonedDate(lessonDate, lang, { day: '2-digit', month: '2-digit', year: 'numeric' })}
               </span>
               <CalendarDays size={16} className="text-on-surface-variant" />
             </button>
@@ -484,7 +520,7 @@ export function AttendanceSection({
 
           <div>
             <label className="mb-2 block text-sm font-semibold text-on-surface-variant">
-              {lang === 'ru' ? 'Время начала' : 'Boshlanish vaqti'}
+              {t('groupDetail.startTime')}
             </label>
             <div className="flex items-center gap-2 bg-surface-container rounded-2xl px-4 py-3.5 border border-outline-variant/30">
               <input
@@ -515,7 +551,7 @@ export function AttendanceSection({
 
           <div>
             <label className="text-sm font-semibold text-on-surface-variant mb-2 block">
-              {lang === 'ru' ? 'Длительность (минут)' : 'Davomiyligi (daqiqa)'}
+              {t('groupDetail.durationMin')}
             </label>
             <input
               type="number"
@@ -530,7 +566,7 @@ export function AttendanceSection({
             onClick={handleConfirmCreateSession}
             disabled={creatingSession}
           >
-            {creatingSession ? t('groupDetail.saving') : (lang === 'ru' ? 'Создать' : 'Yaratish')}
+            {creatingSession ? t('groupDetail.saving') : t('groupDetail.create')}
           </button>
         </div>
       </Modal>

@@ -17,6 +17,8 @@ import { Modal } from '../../components/ui/Modal'
 import { useTelegram, useTelegramBackButton } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
+import { formatZonedDate } from '../../utils/timezone'
+import { getSubscriptionAccess } from '../../utils/subscriptionErrors'
 import {
   useBillingStatus,
   useCreateBillingOrder,
@@ -33,7 +35,7 @@ function formatLimit(value) {
 
 export default function Subscription() {
   const { user, haptic, openTelegramLink, showAlert, showConfirm } = useTelegram()
-  const { lang } = useI18n()
+  const { lang, t } = useI18n()
   const navigate = useNavigate()
   const location = useLocation()
   const isAdmin = location.pathname.startsWith('/admin')
@@ -49,7 +51,6 @@ export default function Subscription() {
   const [note, setNote] = useState('')
   const [copiedField, setCopiedField] = useState(null)
 
-  const isRu = lang === 'ru'
 
   const handleCopy = async (value, field) => {
     try {
@@ -71,7 +72,7 @@ export default function Subscription() {
       haptic?.success?.()
     } catch (err) {
       haptic?.error?.()
-      await showAlert(err.message || (isRu ? 'Не удалось создать заявку' : "Buyurtma yaratib bo'lmadi"))
+      await showAlert(err.message || t('subscription.createOrderError'))
     }
   }
 
@@ -83,20 +84,16 @@ export default function Subscription() {
       const botUsername = activeOrder.botUsername || data?.botUsername || 'tutorspace_app_bot'
       setActiveOrder(null)
       haptic?.success?.()
-      await showAlert(
-        isRu
-          ? 'Отлично! Перейдите в чат с ботом и отправьте скриншот чека (или нажмите «Отправить без фото»).'
-          : "Ajoyib! Bot chatiga o'tib to'lov chekini (skrinshot) yuboring yoki «Rasmsiz yuborish» tugmasini bosing."
-      )
+      await showAlert(t('subscription.receiptHint'))
       openTelegramLink(`https://t.me/${botUsername}`)
     } catch (err) {
       haptic?.error?.()
-      await showAlert(err.message || (isRu ? 'Ошибка отправки заявки' : "So'rov yuborishda xatolik"))
+      await showAlert(err.message || t('subscription.submitOrderError'))
     }
   }
 
   const handleCancelOrder = async (orderId) => {
-    const ok = await showConfirm(isRu ? 'Отменить эту заявку на оплату?' : "Ushbu to'lov so'rovini bekor qilasizmi?")
+    const ok = await showConfirm(t('subscription.cancelOrderConfirm'))
     if (!ok) return
     haptic?.warning?.()
     try {
@@ -110,11 +107,11 @@ export default function Subscription() {
   }
 
   const statusMeta = (status) => {
-    if (status === 'paid') return { label: isRu ? 'Подтверждено' : 'Tasdiqlandi', cls: 'bg-emerald-500/15 text-emerald-500', icon: CheckCircle2 }
-    if (status === 'pending_review') return { label: isRu ? 'На проверке' : 'Tekshirilmoqda', cls: 'bg-amber-500/15 text-amber-500', icon: Clock }
-    if (status === 'preparing') return { label: isRu ? 'Ждёт чек' : 'Chek kutilmoqda', cls: 'bg-sky-500/15 text-sky-500', icon: Clock }
-    if (status === 'cancelled') return { label: isRu ? 'Отменено' : 'Bekor qilindi', cls: 'bg-rose-500/15 text-rose-500', icon: XCircle }
-    return { label: isRu ? 'Ожидает оплаты' : "To'lov kutilmoqda", cls: 'bg-surface-high text-on-surface-variant', icon: Clock }
+    if (status === 'paid') return { label: t('subscription.statusPaid'), cls: 'bg-emerald-500/15 text-emerald-500', icon: CheckCircle2 }
+    if (status === 'pending_review') return { label: t('subscription.statusReview'), cls: 'bg-amber-500/15 text-amber-500', icon: Clock }
+    if (status === 'preparing') return { label: t('subscription.statusReceipt'), cls: 'bg-sky-500/15 text-sky-500', icon: Clock }
+    if (status === 'cancelled') return { label: t('subscription.statusCancelled'), cls: 'bg-rose-500/15 text-rose-500', icon: XCircle }
+    return { label: t('subscription.statusPending'), cls: 'bg-surface-high text-on-surface-variant', icon: Clock }
   }
 
   if (isLoading) {
@@ -129,23 +126,27 @@ export default function Subscription() {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-surface-lowest px-6 text-center space-y-4">
         <AlertCircle size={36} className="text-error" />
-        <p className="text-sm text-on-surface-variant">{error?.message || (isRu ? 'Ошибка загрузки подписки' : "Obuna ma'lumotlarini yuklab bo'lmadi")}</p>
+        <p className="text-sm text-on-surface-variant">{error?.message || t('subscription.loadError')}</p>
         <button className="m3-btn-filled px-6" onClick={() => refetch()}>
-          {isRu ? 'Повторить' : 'Qayta urinish'}
+          {t('common.retry')}
         </button>
         <BottomNav role={isAdmin ? 'admin' : 'teacher'} />
       </div>
     )
   }
 
-  const { center, canManage, subscription, plans = [], transactions = [], cardNumber, cardHolder } = data
+  const { center, canManage, subscription, plans = [], transactions, cardNumber, cardHolder } = data
   const usage = subscription?.usage || { teachersCount: 0, pendingInvitesCount: 0, groupsCount: 0, studentsCount: 0 }
   const limits = subscription?.limits || {}
   const activePlan = subscription?.plan
-  const isExpired = subscription?.status === 'expired'
+  const access = getSubscriptionAccess(subscription)
+  const isExpired = access === 'expired'
+  const isGrace = access === 'grace'
   const isTrial = subscription?.status === 'trial'
+  const visibleTransactions = Array.isArray(transactions) ? transactions : []
+  const hasCardDetails = Boolean(cardNumber || cardHolder)
   const expiresLabel = subscription?.expiresAt
-    ? new Date(subscription.expiresAt).toLocaleDateString(isRu ? 'ru-RU' : 'uz-UZ', { day: 'numeric', month: 'long', year: 'numeric' })
+    ? formatZonedDate(subscription.expiresAt, lang, { day: 'numeric', month: 'long', year: 'numeric' })
     : '—'
 
   return (
@@ -157,7 +158,7 @@ export default function Subscription() {
           </div>
           <div className="min-w-0">
             <h1 className="text-xl font-extrabold truncate">
-              {isRu ? 'Подписка' : 'Obuna'}
+              {t('subscription.title')}
             </h1>
             <p className="text-xs text-on-surface-variant flex items-center gap-1 truncate">
               <Building2 size={12} /> {center?.name || 'Workspace'}
@@ -169,6 +170,8 @@ export default function Subscription() {
         <section className={`rounded-3xl border p-5 space-y-4 ${
           isExpired
             ? 'border-rose-500/40 bg-rose-500/10'
+            : isGrace
+            ? 'border-amber-500/40 bg-amber-500/10'
             : isTrial
             ? 'border-amber-500/40 bg-amber-500/10'
             : 'border-brand/30 bg-brand/10'
@@ -176,49 +179,55 @@ export default function Subscription() {
           <div className="flex items-start justify-between gap-2">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
-                {isRu ? 'Текущий тариф' : 'Joriy tarif'}
+                {t('subscription.currentPlan')}
               </p>
               <h2 className="text-2xl font-extrabold mt-0.5">
-                {activePlan ? (isRu ? activePlan.name_ru : activePlan.name_uz) : '—'}
+                {activePlan ? (lang === 'ru' ? activePlan.name_ru : activePlan.name_uz) : '—'}
               </h2>
             </div>
             <span className={`rounded-full px-3 py-1 text-xs font-bold ${
               isExpired
                 ? 'bg-rose-500 text-white'
+                : isGrace
+                ? 'bg-amber-500 text-white'
                 : isTrial
                 ? 'bg-amber-500 text-white'
                 : 'bg-emerald-600 text-white'
             }`}>
               {isExpired
-                ? (isRu ? 'Истёк' : 'Tugagan')
+                ? t('subscription.expiredBadge')
+                : isGrace
+                ? t('subscription.graceTitle')
                 : isTrial
-                ? (isRu ? `Триал · ${subscription?.daysLeft || 0} дн.` : `Sinov · ${subscription?.daysLeft || 0} kun`)
-                : (isRu ? `Активен · ${subscription?.daysLeft || 0} дн.` : `Faol · ${subscription?.daysLeft || 0} kun`)}
+                ? t('subscription.trialBadge', { days: subscription?.daysLeft || 0 })
+                : t('subscription.activeBadge', { days: subscription?.daysLeft || 0 })}
             </span>
           </div>
 
           <p className="text-xs text-on-surface-variant">
             {isExpired
-              ? (isRu ? 'Срок действия закончился. Оплатите тариф ниже, чтобы продолжить создавать группы, уроки и учеников.' : "Obuna muddati tugagan. Yangi guruh, dars va o'quvchi qo'shish uchun tarifni yangilang.")
-              : (isRu ? `Действует до: ${expiresLabel}` : `Amal qilish muddati: ${expiresLabel}`)}
+              ? t('subscription.expiredBanner')
+              : isGrace
+              ? t('subscription.graceBanner', { days: subscription?.graceDaysLeft || 0 })
+              : t('subscription.validUntil', { date: expiresLabel })}
           </p>
 
           {/* Usage grid */}
           <div className="grid grid-cols-3 gap-2 pt-1">
             <div className="rounded-2xl bg-surface/70 p-3 text-center">
-              <p className="text-[10px] font-semibold text-on-surface-variant">{isRu ? 'Учителя' : "O'qituvchilar"}</p>
+              <p className="text-[10px] font-semibold text-on-surface-variant">{t('subscription.teachers')}</p>
               <p className="text-sm font-extrabold mt-1">
                 {usage.teachersCount + usage.pendingInvitesCount} / {formatLimit(limits.maxTeachers)}
               </p>
             </div>
             <div className="rounded-2xl bg-surface/70 p-3 text-center">
-              <p className="text-[10px] font-semibold text-on-surface-variant">{isRu ? 'Группы' : 'Guruhlar'}</p>
+              <p className="text-[10px] font-semibold text-on-surface-variant">{t('subscription.groups')}</p>
               <p className="text-sm font-extrabold mt-1">
                 {usage.groupsCount} / {formatLimit(limits.maxGroups)}
               </p>
             </div>
             <div className="rounded-2xl bg-surface/70 p-3 text-center">
-              <p className="text-[10px] font-semibold text-on-surface-variant">{isRu ? 'Ученики' : "O'quvchilar"}</p>
+              <p className="text-[10px] font-semibold text-on-surface-variant">{t('subscription.students')}</p>
               <p className="text-sm font-extrabold mt-1">
                 {usage.studentsCount} / {formatLimit(limits.maxStudents)}
               </p>
@@ -228,9 +237,7 @@ export default function Subscription() {
 
         {!canManage && (
           <div className="m3-card text-xs text-on-surface-variant">
-            {isRu
-              ? 'Управлять подпиской и оплачивать тариф может только владелец / администратор вашего учебного центра.'
-              : "Obunani boshqarish va to'lov qilish faqat o'quv markazingiz egasi / administratori uchun mavjud."}
+            {t('subscription.ownerOnly')}
           </div>
         )}
 
@@ -238,7 +245,7 @@ export default function Subscription() {
         {canManage && (
           <section className="space-y-3">
             <h2 className="text-sm font-bold uppercase tracking-wider text-on-surface-variant">
-              {isRu ? 'Тарифные планы (30 дней)' : 'Tarif rejalari (30 kun)'}
+              {t('subscription.plansTitle')}
             </h2>
             <div className="space-y-3">
               {plans.map((plan) => {
@@ -252,26 +259,26 @@ export default function Subscription() {
                   >
                     <div className="flex items-center justify-between">
                       <div>
-                        <h3 className="text-base font-extrabold">{isRu ? plan.name_ru : plan.name_uz}</h3>
+                        <h3 className="text-base font-extrabold">{lang === 'ru' ? plan.name_ru : plan.name_uz}</h3>
                         <p className="text-xs text-on-surface-variant mt-0.5">
-                          {isRu ? 'Оплата переводом · ручное подтверждение' : "Karta orqali o'tkazma · qo'lda tasdiqlash"}
+                          {t('subscription.planPayHint')}
                         </p>
                       </div>
                       <div className="text-right">
-                        <p className="text-lg font-extrabold text-brand">{formatUZS(plan.price_uzs)}</p>
-                        <p className="text-[10px] text-on-surface-variant">/ {isRu ? 'мес' : 'oy'}</p>
+                        <p className="text-lg font-extrabold text-brand">{formatUZS(plan.price_uzs, false, lang)}</p>
+                        <p className="text-[10px] text-on-surface-variant">/ {t('subscription.perMonth')}</p>
                       </div>
                     </div>
 
                     <div className="flex flex-wrap gap-2 text-xs">
                       <span className="rounded-xl bg-surface-container px-2.5 py-1 font-semibold">
-                        {isRu ? 'Учителей:' : "O'qituvchi:"} {formatLimit(plan.max_teachers)}
+                        {t('subscription.teachersLimit')} {formatLimit(plan.max_teachers)}
                       </span>
                       <span className="rounded-xl bg-surface-container px-2.5 py-1 font-semibold">
-                        {isRu ? 'Групп:' : 'Guruh:'} {formatLimit(plan.max_groups)}
+                        {t('subscription.groupsLimit')} {formatLimit(plan.max_groups)}
                       </span>
                       <span className="rounded-xl bg-surface-container px-2.5 py-1 font-semibold">
-                        {isRu ? 'Учеников:' : "O'quvchi:"} {formatLimit(plan.max_students)}
+                        {t('subscription.studentsLimit')} {formatLimit(plan.max_students)}
                       </span>
                     </div>
 
@@ -281,8 +288,8 @@ export default function Subscription() {
                       className="m3-btn-filled w-full py-3 text-xs font-bold"
                     >
                       {isCurrent
-                        ? (isRu ? 'Продлить ещё на 30 дней' : 'Yana 30 kunga uzaytirish')
-                        : (isRu ? 'Выбрать и оплатить' : "Tanlash va to'lash")}
+                        ? t('subscription.extend30')
+                        : t('subscription.chooseAndPay')}
                     </button>
                   </div>
                 )
@@ -292,13 +299,13 @@ export default function Subscription() {
         )}
 
         {/* Recent Billing Transactions */}
-        {transactions.length > 0 && (
+        {visibleTransactions.length > 0 && (
           <section className="space-y-3">
             <h2 className="text-sm font-bold uppercase tracking-wider text-on-surface-variant">
-              {isRu ? 'История заявок' : "To'lov so'rovlari tarixi"}
+              {t('subscription.history')}
             </h2>
             <div className="space-y-2">
-              {transactions.map((tx) => {
+              {visibleTransactions.map((tx) => {
                 const meta = statusMeta(tx.status)
                 const StatusIcon = meta.icon
                 const canResume = canManage && ['pending', 'preparing'].includes(tx.status)
@@ -307,10 +314,10 @@ export default function Subscription() {
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0">
                         <p className="text-sm font-bold truncate">
-                          {tx.plan ? (isRu ? tx.plan.name_ru : tx.plan.name_uz) : 'Plan'} · {formatUZS(tx.amount)}
+                          {tx.plan ? (lang === 'ru' ? tx.plan.name_ru : tx.plan.name_uz) : t('subscription.title')} · {formatUZS(tx.amount, false, lang)}
                         </p>
                         <p className="text-[11px] text-on-surface-variant font-mono">
-                          {tx.reference_code || tx.id.slice(0, 8)} · {new Date(tx.created_at).toLocaleDateString(isRu ? 'ru-RU' : 'uz-UZ')}
+                          {tx.reference_code || tx.id.slice(0, 8)} · {formatZonedDate(tx.created_at, lang)}
                         </p>
                       </div>
                       <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold shrink-0 ${meta.cls}`}>
@@ -335,13 +342,13 @@ export default function Subscription() {
                           }}
                           className="m3-btn-sm-filled flex-1 text-xs"
                         >
-                          {isRu ? 'Отправить чек' : 'Chek yuborish'}
+                          {t('subscription.sendReceipt')}
                         </button>
                         <button
                           onClick={() => handleCancelOrder(tx.id)}
                           className="m3-btn-sm-tonal text-xs text-rose-500"
                         >
-                          {isRu ? 'Отмена' : 'Bekor qilish'}
+                          {t('subscription.cancel')}
                         </button>
                       </div>
                     )}
@@ -357,38 +364,44 @@ export default function Subscription() {
       <Modal
         isOpen={Boolean(activeOrder)}
         onClose={() => setActiveOrder(null)}
-        title={isRu ? 'Ручная оплата переводом' : "Karta orqali qo'lda to'lash"}
+        title={t('subscription.manualPayTitle')}
       >
         {activeOrder && (
           <div className="space-y-4">
             <div className="rounded-2xl bg-surface-container p-4 space-y-2.5 text-sm">
               <div className="flex justify-between">
-                <span className="text-on-surface-variant">{isRu ? 'Тариф:' : 'Tarif:'}</span>
-                <span className="font-bold">{activeOrder.plan ? (isRu ? activeOrder.plan.name_ru : activeOrder.plan.name_uz) : '—'}</span>
+                <span className="text-on-surface-variant">{t('subscription.planLabel')}</span>
+                <span className="font-bold">{activeOrder.plan ? (lang === 'ru' ? activeOrder.plan.name_ru : activeOrder.plan.name_uz) : '—'}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-on-surface-variant">{isRu ? 'Сумма:' : 'Summa:'}</span>
-                <span className="font-extrabold text-brand">{formatUZS(activeOrder.amount)}</span>
+                <span className="text-on-surface-variant">{t('subscription.amountLabel')}</span>
+                <span className="font-extrabold text-brand">{formatUZS(activeOrder.amount, false, lang)}</span>
               </div>
+              {(hasCardDetails || activeOrder.cardNumber || activeOrder.cardHolder) && (
               <div className="flex items-center justify-between gap-2 pt-1 border-t border-outline-variant/30">
                 <div>
-                  <p className="text-[11px] text-on-surface-variant">{isRu ? 'Номер карты' : 'Karta raqami'}</p>
-                  <p className="font-mono font-bold text-sm">{activeOrder.cardNumber || cardNumber}</p>
+                  <p className="text-[11px] text-on-surface-variant">{t('subscription.cardNumber')}</p>
+                  {(activeOrder.cardNumber || cardNumber) && (
+                    <p className="font-mono font-bold text-sm">{activeOrder.cardNumber || cardNumber}</p>
+                  )}
                   {(activeOrder.cardHolder || cardHolder) && (
                     <p className="text-[11px] text-on-surface-variant">{activeOrder.cardHolder || cardHolder}</p>
                   )}
                 </div>
+                {(activeOrder.cardNumber || cardNumber) && (
                 <button
                   onClick={() => handleCopy(activeOrder.cardNumber || cardNumber, 'card')}
                   className="rounded-xl bg-brand/15 px-3 py-2 text-xs font-bold text-brand flex items-center gap-1"
                 >
                   {copiedField === 'card' ? <Check size={14} /> : <Copy size={14} />}
-                  <span>{copiedField === 'card' ? (isRu ? 'ОК' : 'OK') : (isRu ? 'Копир.' : 'Nusxa')}</span>
+                  <span>{copiedField === 'card' ? t('subscription.copiedOk') : t('subscription.copyShort')}</span>
                 </button>
+                )}
               </div>
+              )}
               <div className="flex items-center justify-between gap-2 pt-1 border-t border-outline-variant/30">
                 <div>
-                  <p className="text-[11px] text-on-surface-variant">{isRu ? 'Код платежа' : "To'lov kodi"}</p>
+                  <p className="text-[11px] text-on-surface-variant">{t('subscription.paymentCode')}</p>
                   <p className="font-mono font-bold">{activeOrder.referenceCode}</p>
                 </div>
                 <button
@@ -396,20 +409,20 @@ export default function Subscription() {
                   className="rounded-xl bg-surface-high px-3 py-2 text-xs font-bold flex items-center gap-1"
                 >
                   {copiedField === 'ref' ? <Check size={14} /> : <Copy size={14} />}
-                  <span>{isRu ? 'Код' : 'Kod'}</span>
+                  <span>{t('subscription.code')}</span>
                 </button>
               </div>
             </div>
 
             <div>
               <label className="mb-1.5 block text-xs font-bold text-on-surface-variant">
-                {isRu ? 'Комментарий (последние 4 цифры карты, имя и т.д.)' : "Izoh (karta oxirgi 4 raqami, ism va h.k.)"}
+                {t('subscription.noteLabel')}
               </label>
               <input
                 className="m3-input"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder={isRu ? 'Например: оплатил с карты *1234' : 'Masalan: *1234 kartadan yubordim'}
+                placeholder={t('subscription.notePlaceholder')}
               />
             </div>
 
@@ -421,15 +434,13 @@ export default function Subscription() {
               <Send size={15} />
               <span>
                 {submitPaymentMutation.isPending
-                  ? (isRu ? 'Отправка...' : 'Yuborilmoqda...')
-                  : (isRu ? 'Я перевёл — отправить чек в бот' : "O'tkazdim — botda chek yuborish")}
+                  ? t('subscription.sending')
+                  : t('subscription.confirmTransfer')}
               </span>
             </button>
 
             <p className="text-[11px] text-center text-on-surface-variant">
-              {isRu
-                ? 'После нажатия откроется бот — отправьте туда скриншот перевода. Администратор проверит платёж и активирует подписку.'
-                : "Tugmani bosgach bot ochiladi — o'tkazma skrinshotini yuboring. Administrator tekshirib obunani faollashtiradi."}
+              {t('subscription.afterPayHint')}
             </p>
           </div>
         )}

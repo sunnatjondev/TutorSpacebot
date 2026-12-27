@@ -109,19 +109,31 @@ Repository root: `/home/antigravity/sunnatjondev/TutorSpacebot` (commit `4a225ca
   - [x] Standalone `node bot/api.js` (`GET /health` `200`, unauth `401 AUTH_MISSING`, `polling=false`, `crons=false`, `SIGTERM` exit `0`) and `node bot/worker.js` (`polling=false`, `SIGTERM` exit `0`).
 
 
-### Phase 3 — Spec Diff, Surgical Bug Fixes & `uz`/`ru` Cleanup (Preserving UX)
-- Run requirement-by-requirement diff against `TutorSpace_Final_Spec_(1)-8xicyc.md` first and confirm scope.
-- **Files:**
-  - `tutorspace-app/src/pages/admin/{TeacherManagement,RoomManagement,AdminDashboard}.jsx`
-  - `tutorspace-app/src/pages/teacher/{TeacherFinance,TeacherDashboard,GroupDetail,TeacherSchedule,TeacherGroups,AddStudent,Subscription,TeacherAnalytics,TeacherSalary,TeacherSettings}.jsx` & `group-detail/{AttendanceSection,StudentsPaymentsSection,HomeworkSection,EditGroupModal,CreateHomeworkModal,dateUtils}.jsx`
-  - `tutorspace-app/src/pages/student/{StudentSchedule,StudentDashboard,StudentFinance,StudentGroups,StudentSettings}.jsx`, `parent/{ParentDashboard,ParentSettings}.jsx`, `RoleSelection.jsx`
-  - `tutorspace-app/src/components/{ui/Modal.jsx,ui/CustomDatePickerModal.jsx,ui/m3/QueryErrorState.jsx,layout/BottomNav.jsx,RouteGuard.jsx}`
-  - `tutorspace-app/src/i18n/{uz,ru}.js`, `tutorspace-app/src/utils/{currency,csv}.js`, `bot/i18n.js`
-  - Approved spec-gap items (e.g. `payments.paid_amount`, referral bonus application, `autoBilling` custom rates & days 29–31, `'students'` export, bot `/schedule`/`/stats` for `parent`/`admin`).
+### [x] Phase 3A — Backend Contract Gaps
+- **Status:** Complete on branch `refactor/phase-3a-backend-gaps` (`1fb3c6e`).
+- Parent homework writes return `403 PARENT_HOMEWORK_READ_ONLY`.
+- Salary transparency adds `earnedNow`, `pendingPotential`, and `unpaidInvoiceCount`.
+- Sessions can remain `pending_review` until an explicit `done` confirmation.
+- Payments support partial `record` and `void` with a reason.
+- Subscription `access` is `active` | `grace` | `expired`; grace blocks adding teachers/groups with `402 SUBSCRIPTION_GRACE_READ_ONLY` while attendance, payments, and exports stay available.
+- CSV export supports `payments`, `students`, and monthly `attendance`.
+- Student `unlink` / `claim/conflict-check` return claim TTL and `{ conflict, reasons }` without requiring a raw `telegram_id`.
+- `post_lesson_enabled` is stored on user settings and defaults OFF.
+
+### [x] Phase 3B — Frontend Bug Fixes, Phase 3A Wiring & `uz`/`ru` Cleanup
+- **Status:** Complete on branch `refactor/phase-3b-frontend-polish`. Stop before Phase 4.
+- **Preservation:** M3 Expressive tokens, lavender daylight/night theme, spring animations, and existing layouts were kept. `bot/` and `sql/` were not modified.
+- **Bug fixes:** admin payroll no longer sends a client `amount`; salary-rate validation and dynamic years; TelegramBridge instead of native `alert`/`confirm` on admin screens; finance record/void keeps `amount`; dashboard hero month is independent of the attendance month; unpaid rows are labeled as payments; GroupDetail unpaid count and invite loading; attendance midnight `00` and late-join skip; recurring session retry dedupe; student homework matched by `group_id`; parent `childrenError`, demo exit, and read-only homework; Modal scroll lock; BottomNav desktop resize; RouteGuard revalidation; scoped `ts_*` account cleanup.
+- **Contracts wired:** `POST /api/payments/record` and `/void`; salary transparency; `pending_review` confirmation; three CSV exports including expired mode; unlink/conflict-check with `409 STUDENT_LINKED_OTHER_CENTER`; `post_lesson_enabled`; grace/expired banners and `402` handling; billing card/transaction fields hidden when omitted.
+- **Preview:** `mockClient.js` and `PreviewRoleSwitcher.jsx` include an `active` / `grace` / `expired` toggle.
+- **i18n:** `uz.js` / `ru.js` are 744/744 with matching placeholders. `currency.js` respects `lang`, treats `null`/`undefined` as `0`, and parent home balance no longer truncates at 390px. Asia/Tashkent date helpers format uz/ru labels without relying on missing ICU locale data.
 - **Verification:**
-  - `npm --prefix tutorspace-app run lint && npm --prefix tutorspace-app run build`
-  - `uz`/`ru` key + placeholder parity check + mock-mode browser walkthrough of every fix in `uz`/`ru` and light/dark.
-  - `npm --prefix bot test`
+  - [x] `npm --prefix tutorspace-app run lint` (`0` errors).
+  - [x] Default prod `npm --prefix tutorspace-app run build` + `grep -R "PreviewRoleSwitcher\|VITE_PREVIEW_MOCK\|mockClient" tutorspace-app/dist/` empty.
+  - [x] `VITE_PREVIEW_MOCK=true npm --prefix tutorspace-app run build` + 375×812 browser smoke across admin/teacher/student/parent, `uz`/`ru`, light/dark, and grace/expired, with `0` console/page errors.
+
+### Phase 3 — Spec Diff, Surgical Bug Fixes & `uz`/`ru` Cleanup (Preserving UX)
+- Original combined Phase 3 scope. Backend gaps landed in Phase 3A; frontend polish landed in Phase 3B. Remaining production Telegram/CORS hardening stays in Phase 4.
 
 ### Phase 4 — End-to-End Integration & Strict Telegram Production Guard
 - **Files:**

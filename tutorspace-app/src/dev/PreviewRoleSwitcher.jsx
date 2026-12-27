@@ -6,7 +6,19 @@ import { useI18n } from '../i18n/index.jsx'
 import { useTheme } from '../hooks/useTheme.jsx'
 import { getPreviewRole, setPreviewRole } from '../lib/telegram/bridge.js'
 import { resetPreviewData } from '../lib/api/index.js'
-import { LS_ROLE_KEY, LS_TG_ID_KEY } from '../lib/constants.js'
+import { LS_PREVIEW_SUBSCRIPTION_KEY, LS_ROLE_KEY, LS_TG_ID_KEY } from '../lib/constants.js'
+
+const SUBSCRIPTION_STATES = ['active', 'grace', 'expired']
+
+function readPreviewSubscription() {
+  try {
+    const value = localStorage.getItem(LS_PREVIEW_SUBSCRIPTION_KEY)
+    if (SUBSCRIPTION_STATES.includes(value)) return value
+  } catch {
+    // Ignore storage failures.
+  }
+  return 'active'
+}
 
 const ROLES = [
   { id: 'admin', label: 'Admin', tgId: '900001', Icon: Shield },
@@ -18,6 +30,7 @@ const ROLES = [
 export default function PreviewRoleSwitcher() {
   const [open, setOpen] = useState(false)
   const [role, setRole] = useState(() => getPreviewRole())
+  const [subscription, setSubscription] = useState(() => readPreviewSubscription())
   const [resetting, setResetting] = useState(false)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -37,6 +50,16 @@ export default function PreviewRoleSwitcher() {
     queryClient.clear()
     setOpen(false)
     navigate(`/${entry.id}/home`, { replace: true })
+  }
+
+  const handleSubscription = (next) => {
+    try {
+      localStorage.setItem(LS_PREVIEW_SUBSCRIPTION_KEY, next)
+    } catch {
+      // Ignore storage failures.
+    }
+    setSubscription(next)
+    queryClient.clear()
   }
 
   const handleReset = async () => {
@@ -96,6 +119,23 @@ export default function PreviewRoleSwitcher() {
                 </button>
               )
             })}
+          </div>
+
+          <div className="grid grid-cols-3 gap-1">
+            {SUBSCRIPTION_STATES.map((state) => (
+              <button
+                key={state}
+                type="button"
+                onClick={() => handleSubscription(state)}
+                className={`rounded-xl px-1.5 py-1.5 text-[10px] font-bold uppercase tracking-wide ${
+                  subscription === state
+                    ? 'bg-brand text-white'
+                    : 'bg-surface-container-highest/70 text-on-surface'
+                }`}
+              >
+                {state}
+              </button>
+            ))}
           </div>
 
           <div className="flex items-center gap-1.5">

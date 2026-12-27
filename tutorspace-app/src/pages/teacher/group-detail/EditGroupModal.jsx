@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CalendarDays, CheckCircle, CreditCard, Info, Palette } from 'lucide-react'
 import { Modal } from '../../../components/ui/Modal'
-import { useI18n } from '../../../i18n/index.jsx'
-
 const GROUP_COLORS = [
   { value: 'purple', bg: 'bg-purple-500', ring: 'ring-purple-500' },
   { value: 'blue', bg: 'bg-blue-500', ring: 'ring-blue-500' },
@@ -13,7 +11,6 @@ const GROUP_COLORS = [
 ]
 
 export function EditGroupModal({ isOpen, onClose, group, onSave, saving, t }) {
-  const { lang } = useI18n()
   const [name, setName] = useState(group?.name || '')
   const [subject, setSubject] = useState(group?.subject || '')
   const [telegramGroupLink, setTelegramGroupLink] = useState(group?.telegram_group_link || '')
@@ -23,14 +20,14 @@ export function EditGroupModal({ isOpen, onClose, group, onSave, saving, t }) {
   const [scheduleTemplate, setScheduleTemplate] = useState(group?.schedule_template || [])
 
   const weekDays = useMemo(() => [
-    { id: 1, short: lang === 'ru' ? 'Пн' : 'Du', full: lang === 'ru' ? 'Понедельник' : 'Dushanba' },
-    { id: 2, short: lang === 'ru' ? 'Вт' : 'Se', full: lang === 'ru' ? 'Вторник' : 'Seshanba' },
-    { id: 3, short: lang === 'ru' ? 'Ср' : 'Ch', full: lang === 'ru' ? 'Среда' : 'Chorshanba' },
-    { id: 4, short: lang === 'ru' ? 'Чт' : 'Pa', full: lang === 'ru' ? 'Четверг' : 'Payshanba' },
-    { id: 5, short: lang === 'ru' ? 'Пт' : 'Ju', full: lang === 'ru' ? 'Пятница' : 'Juma' },
-    { id: 6, short: lang === 'ru' ? 'Сб' : 'Sh', full: lang === 'ru' ? 'Суббота' : 'Shanba' },
-    { id: 0, short: lang === 'ru' ? 'Вс' : 'Ya', full: lang === 'ru' ? 'Воскресенье' : 'Yakshanba' },
-  ], [lang])
+    { id: 1, short: t('days.MON'), full: t('daysFull.MON') },
+    { id: 2, short: t('days.TUE'), full: t('daysFull.TUE') },
+    { id: 3, short: t('days.WED'), full: t('daysFull.WED') },
+    { id: 4, short: t('days.THU'), full: t('daysFull.THU') },
+    { id: 5, short: t('days.FRI'), full: t('daysFull.FRI') },
+    { id: 6, short: t('days.SAT'), full: t('daysFull.SAT') },
+    { id: 0, short: t('days.SUN'), full: t('daysFull.SUN') },
+  ], [t])
 
   useEffect(() => {
     if (!isOpen) return undefined

@@ -5,8 +5,9 @@ import { Avatar } from '../../../components/ui/Avatar'
 import { Modal } from '../../../components/ui/Modal'
 import { formatUZS, formatNumberWithSpaces, parseFormattedNumber } from '../../../utils/currency'
 import { useUpdateStudentRate } from '../../../hooks/api/useGroups'
-import { useMarkPaymentPaid } from '../../../hooks/api/useTeacher'
+import { useRecordPayment, useVoidPayment } from '../../../hooks/api/useTeacher'
 import { displayStudentName } from './dateUtils.js'
+import { subscriptionErrorMessage } from '../../../utils/subscriptionErrors'
 
 export function StudentsPaymentsSection({
   groupId,
@@ -20,7 +21,8 @@ export function StudentsPaymentsSection({
 }) {
   const queryClient = useQueryClient()
   const updateStudentRateMutation = useUpdateStudentRate()
-  const markPaymentPaidMutation = useMarkPaymentPaid()
+  const recordPaymentMutation = useRecordPayment()
+  const voidPaymentMutation = useVoidPayment()
 
   const [editingStudent, setEditingStudent] = useState(null)
   const [updatingRate, setUpdatingRate] = useState(false)
@@ -28,7 +30,10 @@ export function StudentsPaymentsSection({
 
   const [markingPaymentStudent, setMarkingPaymentStudent] = useState(null)
   const [paymentMethod, setPaymentMethod] = useState('cash')
+  const [paymentAmount, setPaymentAmount] = useState('')
+  const [voidReason, setVoidReason] = useState('')
   const [markingPayment, setMarkingPayment] = useState(false)
+  const [voidingPayment, setVoidingPayment] = useState(false)
 
   const handleEditRateClick = (student) => {
     setEditingStudent(student)
@@ -50,28 +55,71 @@ export function StudentsPaymentsSection({
       setEditingStudent(null)
     } catch {
       haptic?.error()
-      await showAlert("O'quv haqini yangilab bo'lmadi")
+      await showAlert(t('errors.generic'))
     } finally {
       setUpdatingRate(false)
     }
   }
 
+  const remainingFor = (student) => {
+    const invoice = Number(student?.amount) || 0
+    const paid = Number(student?.paid_amount) || (student?.status === 'paid' ? invoice : 0)
+    return Math.max(invoice - paid, 0)
+  }
+
+  const openPaymentModal = (student) => {
+    setMarkingPaymentStudent(student)
+    setPaymentMethod('cash')
+    setPaymentAmount(String(remainingFor(student) || student.amount || 0))
+    setVoidReason('')
+    haptic?.light()
+  }
+
   const handleConfirmMarkPaid = async () => {
     if (!markingPaymentStudent?.payment_id) return
+    const parsed = Number(paymentAmount)
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      await showAlert(t('errors.generic'))
+      return
+    }
     setMarkingPayment(true)
     haptic?.medium()
     try {
-      await markPaymentPaidMutation.mutateAsync({
+      await recordPaymentMutation.mutateAsync({
         paymentId: markingPaymentStudent.payment_id,
+        amount: parsed,
         method: paymentMethod,
       })
       haptic?.success()
       queryClient.invalidateQueries({ queryKey: ['group-detail', groupId] })
       setMarkingPaymentStudent(null)
-    } catch {
-      await showAlert("To'lovni tasdiqlashda xatolik")
+    } catch (err) {
+      await showAlert(subscriptionErrorMessage(err, t))
     } finally {
       setMarkingPayment(false)
+    }
+  }
+
+  const handleVoidPayment = async () => {
+    if (!markingPaymentStudent?.payment_id) return
+    if (voidReason.trim().length < 3) {
+      await showAlert(t('groupDetail.voidReasonHint'))
+      return
+    }
+    setVoidingPayment(true)
+    haptic?.warning()
+    try {
+      await voidPaymentMutation.mutateAsync({
+        paymentId: markingPaymentStudent.payment_id,
+        reason: voidReason.trim(),
+      })
+      haptic?.success()
+      queryClient.invalidateQueries({ queryKey: ['group-detail', groupId] })
+      setMarkingPaymentStudent(null)
+    } catch (err) {
+      await showAlert(subscriptionErrorMessage(err, t))
+    } finally {
+      setVoidingPayment(false)
     }
   }
 
@@ -111,23 +159,30 @@ export function StudentsPaymentsSection({
                   <button
                     onClick={() => onCopyParentInvite(student.id)}
                     className="w-8 h-8 rounded-full bg-primary-container/70 hover:bg-primary-container flex items-center justify-center text-on-primary-container active:scale-90 transition-transform"
-                    title={lang === 'ru' ? 'Ссылка для родителей' : 'Ota-ona taklif havolasi'}
+                    title={t('groupDetail.parentInvite')}
                   >
                     <UserPlus size={14} />
                   </button>
 
                   {student.status === 'paid' ? (
-                    <span className="badge-paid select-none">✓ {t('common.paid')}</span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        if (student.payment_id) openPaymentModal(student)
+                      }}
+                      className="badge-paid cursor-pointer"
+                    >
+                      ✓ {t('common.paid')}
+                    </button>
                   ) : (
                     <button
                       onClick={(e) => {
                         e.stopPropagation()
                         if (student.payment_id) {
-                          setMarkingPaymentStudent(student)
-                          setPaymentMethod('cash')
-                          haptic?.light()
+                          openPaymentModal(student)
                         } else {
-                          showAlert(lang === 'ru' ? 'Сначала создайте платеж в Финансах' : "Avval moliya bo'limida to'lov yarating")
+                          showAlert(t('groupDetail.createPaymentFirst'))
                         }
                       }}
                       className={`active:scale-95 transition-transform ${
@@ -173,7 +228,7 @@ export function StudentsPaymentsSection({
         </div>
       </Modal>
 
-      <Modal isOpen={!!markingPaymentStudent} onClose={() => setMarkingPaymentStudent(null)} title={lang === 'ru' ? 'Подтверждение оплаты' : "To'lovni tasdiqlash"} closeOnBackdropClick={false}>
+      <Modal isOpen={!!markingPaymentStudent} onClose={() => setMarkingPaymentStudent(null)} title={t('teacherFinance.markPayment')} closeOnBackdropClick={false}>
         {markingPaymentStudent && (
           <div className="space-y-4">
             <div className="flex items-center gap-3 bg-surface-container rounded-2xl p-4">
@@ -183,45 +238,84 @@ export function StudentsPaymentsSection({
                 <p className="text-on-surface-variant text-xs truncate flex items-center gap-1 mt-0.5"><Users size={12} /> {groupName}</p>
               </div>
               <div className="text-right shrink-0">
-                <p className="text-lg font-extrabold text-error">{formatUZS(markingPaymentStudent.amount)}</p>
-                <p className="text-xs text-error font-bold">{t('common.unpaid').toUpperCase()}</p>
+                <p className="text-lg font-extrabold text-error">{formatUZS(remainingFor(markingPaymentStudent) || markingPaymentStudent.amount, false, lang)}</p>
+                <p className="text-xs text-error font-bold">
+                  {markingPaymentStudent.status === 'partial' ? t('common.partial').toUpperCase() : t('common.unpaid').toUpperCase()}
+                </p>
               </div>
             </div>
 
-            <div>
-              <label className="text-sm font-semibold text-on-surface-variant mb-2 block">
-                {lang === 'ru' ? 'Способ оплаты' : "To'lov usuli"}
-              </label>
-              <div className="flex gap-2">
-                {[
-                  { key: 'cash', label: lang === 'ru' ? 'Наличные' : 'Naqd' },
-                  { key: 'card', label: lang === 'ru' ? 'Карта' : 'Karta' },
-                  { key: 'transfer', label: lang === 'ru' ? 'Перевод' : "O'tkazma" },
-                ].map((item) => (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => {
-                      setPaymentMethod(item.key)
-                      haptic?.selection()
-                    }}
-                    className={`flex-1 h-11 rounded-full border font-semibold text-sm transition-colors duration-200 ${
-                      paymentMethod === item.key ? 'bg-primary border-primary text-on-primary' : 'bg-transparent border-outline-variant text-on-surface'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+            {markingPaymentStudent.status !== 'paid' && (
+              <>
+                <div>
+                  <label className="text-sm font-semibold text-on-surface-variant mb-2 block">
+                    {t('teacherFinance.amountReceived')}
+                  </label>
+                  <input
+                    type="number"
+                    value={paymentAmount}
+                    onChange={(event) => setPaymentAmount(event.target.value)}
+                    className="m3-input"
+                  />
+                </div>
+                <div>
+                  <label className="text-sm font-semibold text-on-surface-variant mb-2 block">
+                    {t('teacherFinance.method')}
+                  </label>
+                  <div className="flex gap-2">
+                    {[
+                      { key: 'cash', label: t('teacherFinance.cash') },
+                      { key: 'card', label: t('teacherFinance.card') },
+                      { key: 'transfer', label: t('teacherFinance.transfer') },
+                    ].map((item) => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => {
+                          setPaymentMethod(item.key)
+                          haptic?.selection()
+                        }}
+                        className={`flex-1 h-11 rounded-full border font-semibold text-sm transition-colors duration-200 ${
+                          paymentMethod === item.key ? 'bg-primary border-primary text-on-primary' : 'bg-transparent border-outline-variant text-on-surface'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <button
+                  onClick={handleConfirmMarkPaid}
+                  disabled={markingPayment}
+                  className="m3-btn-filled w-full mt-2"
+                >
+                  {markingPayment ? t('groupDetail.saving') : t('common.confirm')}
+                </button>
+              </>
+            )}
 
-            <button
-              onClick={handleConfirmMarkPaid}
-              disabled={markingPayment}
-              className="m3-btn-filled w-full mt-2"
-            >
-              {markingPayment ? t('groupDetail.saving') : (lang === 'ru' ? 'Подтвердить' : 'Tasdiqlash')}
-            </button>
+            {(markingPaymentStudent.status === 'paid' || markingPaymentStudent.status === 'partial') && (
+              <div className="space-y-2">
+                <label className="text-sm font-semibold text-on-surface-variant block">
+                  {t('groupDetail.voidReason')}
+                </label>
+                <input
+                  type="text"
+                  value={voidReason}
+                  onChange={(event) => setVoidReason(event.target.value)}
+                  className="m3-input"
+                  placeholder={t('groupDetail.voidReasonHint')}
+                />
+                <button
+                  type="button"
+                  onClick={handleVoidPayment}
+                  disabled={voidingPayment}
+                  className="w-full h-11 rounded-2xl border border-error/40 text-error font-bold text-sm"
+                >
+                  {voidingPayment ? t('groupDetail.saving') : t('groupDetail.voidPayment')}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </Modal>

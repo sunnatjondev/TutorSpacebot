@@ -3,38 +3,51 @@
  * Format: "120 000 so'm"
  */
 
+function currencySuffix(lang) {
+  if (lang === 'ru') return 'сум'
+  if (lang === 'uz') return "so'm"
+  return 'UZS'
+}
+
+function toFiniteNumber(amount) {
+  if (amount === null || amount === undefined || amount === '') return 0
+  const n = typeof amount === 'number' ? amount : Number(amount)
+  return Number.isFinite(n) ? n : 0
+}
+
 /**
  * Format a number as UZS (Uzbek Som)
  * @param {number} amount - amount in so'm
  * @param {boolean} compact - use compact format (120K so'm)
+ * @param {string} [lang] - 'uz' | 'ru'
  */
-export function formatUZS(amount, compact = false) {
-  const currencySuffix = 'UZS'
-  if (amount === null || amount === undefined) return `0 ${currencySuffix}`
-
-  const abs = Math.abs(amount)
-  const sign = amount < 0 ? '-' : ''
+export function formatUZS(amount, compact = false, lang) {
+  const suffix = currencySuffix(lang)
+  const value = toFiniteNumber(amount)
+  const abs = Math.abs(value)
+  const sign = value < 0 ? '-' : ''
 
   if (compact && abs >= 1_000_000) {
-    return `${sign}${(abs / 1_000_000).toFixed(1).replace('.0', '')} mln ${currencySuffix}`
+    const million = lang === 'ru' ? 'млн' : 'mln'
+    return `${sign}${(abs / 1_000_000).toFixed(1).replace('.0', '')} ${million} ${suffix}`
   }
   if (compact && abs >= 1_000) {
-    return `${sign}${(abs / 1_000).toFixed(0)}K ${currencySuffix}`
+    const thousand = lang === 'ru' ? 'тыс' : 'K'
+    return `${sign}${(abs / 1_000).toFixed(0)}${lang === 'ru' ? ` ${thousand}` : thousand} ${suffix}`
   }
 
-  // Space-separated thousands: 1 200 000 UZS
   const formatted = abs
     .toFixed(0)
     .replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
 
-  return `${sign}${formatted} ${currencySuffix}`
+  return `${sign}${formatted} ${suffix}`
 }
 
 /**
  * Format for input placeholder (just the number, no suffix)
  */
 export function formatUZSNumber(amount) {
-  return Math.abs(amount)
+  return Math.abs(toFiniteNumber(amount))
     .toFixed(0)
     .replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
 }

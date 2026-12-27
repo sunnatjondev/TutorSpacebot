@@ -129,8 +129,24 @@ export function markPaymentPaid(params) {
   return apiClient.markPaymentPaid(params)
 }
 
+export function recordPayment(params) {
+  return apiClient.recordPayment(params)
+}
+
+export function voidPayment(params) {
+  return apiClient.voidPayment(params)
+}
+
 export function createPayment(params) {
   return apiClient.createPayment(params)
+}
+
+export function unlinkStudent(params) {
+  return apiClient.unlinkStudent(params)
+}
+
+export function checkStudentClaimConflict(params) {
+  return apiClient.checkStudentClaimConflict(params)
 }
 
 // ─── Student-side API ─────────────────────────────────────

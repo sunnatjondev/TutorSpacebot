@@ -83,7 +83,11 @@ export function notifyAuthError(error) {
  * @property {(params: { sessionId: string, status?: string, notes?: string }) => Promise<any>} updateSessionStatus
  * @property {(sessionId: string) => Promise<any>} deleteSession
  * @property {(params: { paymentId: string, method?: string, note?: string }) => Promise<any>} markPaymentPaid
+ * @property {(params: { paymentId: string, amount?: number, method?: string, note?: string }) => Promise<any>} recordPayment
+ * @property {(params: { paymentId: string, reason: string }) => Promise<any>} voidPayment
  * @property {(params: { studentId: string, groupId: string, teacherId?: string, amount: number, month?: number, year?: number }) => Promise<any>} createPayment
+ * @property {(params: { studentId: string }) => Promise<any>} unlinkStudent
+ * @property {(params: { studentId: string, telegramId?: number }) => Promise<any>} checkStudentClaimConflict
  * @property {(studentId?: string) => Promise<any>} fetchStudentDashboard
  * @property {(studentId?: string) => Promise<any>} fetchStudentGroups
  * @property {(studentId?: string) => Promise<any>} fetchStudentPayments

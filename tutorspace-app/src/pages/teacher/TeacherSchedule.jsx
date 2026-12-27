@@ -8,21 +8,23 @@ import { useTelegram } from '../../hooks/useTelegram'
 import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useI18n } from '../../i18n/index.jsx'
 import { useCreateSession, useDeleteSession, useTeacherGroups, useTeacherSchedule, useTeacherAllSessions, useUpdateSession } from '../../hooks/api/useTeacher'
+import {
+  formatZonedDate,
+  formatZonedTime,
+  getZonedDateKey,
+  getZonedDayDates,
+  getZonedParts,
+  getZonedWeekdayIndex,
+  parseClockPart,
+  zonedWallTimeToUtc,
+} from '../../utils/timezone'
+import { subscriptionErrorMessage } from '../../utils/subscriptionErrors'
 
 function getDayDates(baseDate = new Date()) {
-  const day = baseDate.getDay()
-  const monday = new Date(baseDate)
-  monday.setDate(baseDate.getDate() - ((day === 0 ? 7 : day) - 1))
-  monday.setHours(0, 0, 0, 0)
-
-  return Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(monday)
-    date.setDate(monday.getDate() + index)
-    return date
-  })
+  return getZonedDayDates(baseDate)
 }
 
-function CreateLessonModal({ groups, initialDate, onClose, onCreated, haptic, t, weekStartKey, markedDates = [] }) {
+function CreateLessonModal({ groups, initialDate, onClose, onCreated, haptic, t, weekStartKey, markedDates = [], existingSessions = [] }) {
   const navigate = useNavigate()
   const { user } = useTelegram()
   const { lang } = useI18n()
@@ -46,7 +48,7 @@ function CreateLessonModal({ groups, initialDate, onClose, onCreated, haptic, t,
 
   const formatDisplayDate = (date) => {
     if (!date) return ''
-    return `${String(date.getDate()).padStart(2, '0')}.${String(date.getMonth() + 1).padStart(2, '0')}.${date.getFullYear()}`
+    return formatZonedDate(date, lang, { day: '2-digit', month: '2-digit', year: 'numeric' })
   }
 
   useEffect(() => {
@@ -68,6 +70,7 @@ function CreateLessonModal({ groups, initialDate, onClose, onCreated, haptic, t,
   const createSessionMutation = useCreateSession()
 
   const isCreating = useRef(false)
+  const createdKeys = useRef(new Set())
 
   const handleCreate = async () => {
     if (isCreating.current) return
@@ -85,31 +88,33 @@ function CreateLessonModal({ groups, initialDate, onClose, onCreated, haptic, t,
     const parsedDuration = Number.parseInt(durationMin, 10)
     const duration = Number.isFinite(parsedDuration) && parsedDuration > 0 ? parsedDuration : 90
 
+    const hour = parseClockPart(lessonHour, 9)
+    const minute = parseClockPart(lessonMinute, 0)
     const datesToCreate = []
-    const baseDate = new Date(lessonDate)
-    baseDate.setHours(Number(lessonHour), Number(lessonMinute), 0, 0)
+    const baseDate = zonedWallTimeToUtc(lessonDate, hour, minute)
 
     if (repeat === 'none') {
       datesToCreate.push(baseDate)
     } else {
-      const day = baseDate.getDay()
-      const monday = new Date(baseDate)
-      monday.setDate(baseDate.getDate() - ((day === 0 ? 7 : day) - 1))
+      const weekDays = getZonedDayDates(baseDate)
       const targetDays = repeat === 'odd' ? [0, 2, 4] : [1, 3, 5]
 
-      // Create sessions for the current week and the next 3 weeks (4 weeks total)
       for (let week = 0; week < 4; week++) {
         for (const offset of targetDays) {
-          const newDate = new Date(monday)
-          newDate.setDate(monday.getDate() + offset + (week * 7))
-          newDate.setHours(baseDate.getHours(), baseDate.getMinutes(), 0, 0)
-          datesToCreate.push(newDate)
+          const dayDate = new Date(weekDays[offset].getTime() + week * 7 * 24 * 60 * 60 * 1000)
+          datesToCreate.push(zonedWallTimeToUtc(dayDate, hour, minute))
         }
       }
     }
 
     let allSuccess = true
     for (const date of datesToCreate) {
+      const key = `${selectedGroupId}:${date.toISOString()}`
+      const alreadyCreated = createdKeys.current.has(key) || existingSessions.some((session) => (
+        session.group_id === selectedGroupId
+        && new Date(session.scheduled_at).getTime() === date.getTime()
+      ))
+      if (alreadyCreated) continue
       try {
         await createSessionMutation.mutateAsync({
           groupId: selectedGroupId,
@@ -118,12 +123,10 @@ function CreateLessonModal({ groups, initialDate, onClose, onCreated, haptic, t,
           telegramId: user?.id,
           weekStart: weekStartKey,
         })
+        createdKeys.current.add(key)
       } catch (err) {
         allSuccess = false
-        const displayError = err.message === 'subscription_expired'
-          ? (lang === 'ru' ? 'Срок подписки истёк! Продлите подписку для создания урока.' : "Obuna muddati tugagan! Dars yaratish uchun obunangizni uzaytiring.")
-          : (err.message || t('teacherSchedule.createError'))
-        setError(displayError)
+        setError(subscriptionErrorMessage(err, t) || t('teacherSchedule.createError'))
       }
     }
 
@@ -132,12 +135,14 @@ function CreateLessonModal({ groups, initialDate, onClose, onCreated, haptic, t,
 
     if (allSuccess) {
       haptic?.success?.()
+      createdKeys.current.clear()
       await onCreated()
       onClose()
       return
     }
 
     haptic?.warning?.()
+    await onCreated()
   }
 
   if (!groups.length) {
@@ -295,19 +300,16 @@ function CreateLessonModal({ groups, initialDate, onClose, onCreated, haptic, t,
 
 export default function TeacherSchedule() {
   const { user, haptic, showConfirm } = useTelegram()
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const [baseDate, setBaseDate] = useState(() => new Date())
   const today = new Date()
-  const [selectedDay, setSelectedDay] = useState(() => {
-    const day = new Date().getDay()
-    return day === 0 ? 6 : day - 1
-  })
+  const [selectedDay, setSelectedDay] = useState(() => getZonedWeekdayIndex(new Date()))
   const [showCreate, setShowCreate] = useState(false)
   const [showDatePicker, setShowDatePicker] = useState(false)
   const [processingSessionId, setProcessingSessionId] = useState(null)
   const days = getDayDates(baseDate)
   const dayKeys = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']
-  const weekLabel = `${days[0].toLocaleDateString('uz-UZ', { month: 'short', day: 'numeric' })} - ${days[6].toLocaleDateString('uz-UZ', { month: 'short', day: 'numeric' })}`
+  const weekLabel = `${formatZonedDate(days[0], lang, { month: 'short', day: 'numeric' })} - ${formatZonedDate(days[6], lang, { month: 'short', day: 'numeric' })}`
 
   const weekStart = days[0]
   const weekStartKey = weekStart.getTime()
@@ -320,7 +322,7 @@ export default function TeacherSchedule() {
     ;(allSessions || []).forEach((s) => {
       if (s.scheduled_at) {
         const d = new Date(s.scheduled_at)
-        dates.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`)
+        dates.add(getZonedDateKey(d))
       }
     })
     return Array.from(dates)
@@ -330,25 +332,23 @@ export default function TeacherSchedule() {
     const set = new Set()
     ;(sessions || []).forEach((s) => {
       if (s.scheduled_at) {
-        set.add(new Date(s.scheduled_at).toDateString())
+        set.add(getZonedDateKey(s.scheduled_at))
       }
     })
     return set
   }, [sessions])
 
-  const selectedDayKey = days[selectedDay]?.toDateString()
+  const selectedDayKey = getZonedDateKey(days[selectedDay])
   const displaySessions = (sessions || []).filter(
-    (session) => session.scheduled_at && new Date(session.scheduled_at).toDateString() === selectedDayKey
+    (session) => session.scheduled_at && getZonedDateKey(session.scheduled_at) === selectedDayKey
   )
 
-  const formatTime = (iso) => {
-    if (!iso) return ''
-    return new Date(iso).toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit' })
-  }
+  const formatTime = (iso) => formatZonedTime(iso, lang)
 
   const getStatusLabel = (status) => {
     if (status === 'done') return t('common.done')
     if (status === 'ongoing') return t('common.inProgress')
+    if (status === 'pending_review') return t('common.pendingReview')
     return t('common.upcoming')
   }
 
@@ -438,7 +438,7 @@ export default function TeacherSchedule() {
         <div className="m3-card mb-5 flex items-center justify-between gap-1 p-3">
           {dayKeys.map((dayKey, index) => {
             const date = days[index]
-            const isToday = date.toDateString() === today.toDateString()
+            const isToday = getZonedDateKey(date) === getZonedDateKey(today)
             const isSelected = index === selectedDay
 
             return (
@@ -456,9 +456,9 @@ export default function TeacherSchedule() {
                   {t(`days.${dayKey}`)}
                 </span>
                 <span className={`text-sm font-black ${isSelected ? 'text-on-primary' : 'text-on-surface'}`}>
-                  {date.getDate()}
+                  {getZonedParts(date).day}
                 </span>
-                {weekSessionDates.has(date.toDateString()) ? (
+                {weekSessionDates.has(getZonedDateKey(date)) ? (
                   <span className={`h-1.5 w-1.5 rounded-full mt-0.5 ${isSelected ? 'bg-on-primary' : 'bg-primary shadow-glow-primary'}`} />
                 ) : isToday && !isSelected ? (
                   <span className="mt-0.5 h-1 w-1 rounded-full bg-brand" />
@@ -498,7 +498,7 @@ export default function TeacherSchedule() {
               const now = new Date()
 
               let effectiveStatus = lesson.status
-              if (effectiveStatus !== 'cancelled') {
+              if (effectiveStatus !== 'cancelled' && effectiveStatus !== 'pending_review') {
                 if (now >= endsAt) {
                   effectiveStatus = 'done'
                 } else if (now >= scheduledAt && now < endsAt) {
@@ -508,6 +508,7 @@ export default function TeacherSchedule() {
 
               const isDone = effectiveStatus === 'done'
               const isInProgress = effectiveStatus === 'ongoing'
+              const isPendingReview = effectiveStatus === 'pending_review'
               const isProcessing = processingSessionId === lesson.id
 
               const colorsMap = {
@@ -578,16 +579,16 @@ export default function TeacherSchedule() {
                         </button>
                         {!isDone && (
                           <button
-                            onClick={() => (isInProgress ? handleFinishLesson(lesson.id) : handleStartLesson(lesson.id))}
+                            onClick={() => ((isInProgress || isPendingReview) ? handleFinishLesson(lesson.id) : handleStartLesson(lesson.id))}
                             disabled={isProcessing}
                             className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full active:scale-90 transition-transform disabled:opacity-50 ${
-                              isInProgress ? 'bg-paid-green text-white' : 'bg-primary text-on-primary'
+                              isInProgress || isPendingReview ? 'bg-paid-green text-white' : 'bg-primary text-on-primary'
                             }`}
-                            title={isInProgress ? t('teacherSchedule.finishLesson') : t('teacherSchedule.startLesson')}
+                            title={isPendingReview ? t('common.confirmLessonDone') : (isInProgress ? t('teacherSchedule.finishLesson') : t('teacherSchedule.startLesson'))}
                           >
                             {isProcessing ? (
                               <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                            ) : isInProgress ? (
+                            ) : isInProgress || isPendingReview ? (
                               <Square size={13} className="fill-white text-white" />
                             ) : (
                               <Play size={14} className="fill-white text-white" />
@@ -598,7 +599,9 @@ export default function TeacherSchedule() {
                     </div>
                     {!isDone && (
                       <div className="mt-3 text-[11px] font-medium text-on-surface-variant flex items-center gap-1.5">
-                        {isInProgress ? (
+                        {isPendingReview ? (
+                          <span className="text-amber-600 dark:text-amber-300 font-bold">{t('common.pendingReview')}</span>
+                        ) : isInProgress ? (
                           <>
                             <span className="flex h-2 w-2 relative">
                               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-paid-green opacity-75"></span>
@@ -649,6 +652,7 @@ export default function TeacherSchedule() {
           t={t}
           weekStartKey={weekStartKey}
           markedDates={allMarkedDates}
+          existingSessions={allSessions || sessions || []}
         />
       </Modal>
 
@@ -663,8 +667,7 @@ export default function TeacherSchedule() {
         t={t}
         onSelectDate={(selected) => {
           setBaseDate(selected)
-          const day = selected.getDay()
-          setSelectedDay(day === 0 ? 6 : day - 1)
+          setSelectedDay(getZonedWeekdayIndex(selected))
         }}
       />
     </div>

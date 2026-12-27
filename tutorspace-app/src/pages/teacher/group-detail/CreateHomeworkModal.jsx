@@ -2,11 +2,10 @@ import { useState } from 'react'
 import { CalendarDays, RotateCcw, Send } from 'lucide-react'
 import { Modal } from '../../../components/ui/Modal'
 import { CustomDatePickerModal } from '../../../components/ui/CustomDatePickerModal'
-import { useI18n } from '../../../i18n/index.jsx'
 import { useCreateHomework } from '../../../hooks/api/useGroups'
+import { getZonedParts, parseClockPart, zonedWallTimeToUtc } from '../../../utils/timezone'
 
 export function CreateHomeworkModal({ isOpen, onClose, groupId, onCreated, haptic, t }) {
-  const { lang } = useI18n()
   const [title, setTitle] = useState('')
   const [selectedDate, setSelectedDate] = useState(null)
   const [timeHour, setTimeHour] = useState('23')
@@ -20,7 +19,8 @@ export function CreateHomeworkModal({ isOpen, onClose, groupId, onCreated, hapti
 
   const formatDisplayDate = (date) => {
     if (!date) return null
-    return `${String(date.getDate()).padStart(2, '0')}.${String(date.getMonth() + 1).padStart(2, '0')}.${date.getFullYear()}`
+    const parts = getZonedParts(date)
+    return `${String(parts.day).padStart(2, '0')}.${String(parts.month).padStart(2, '0')}.${parts.year}`
   }
 
   const handleCreate = async () => {
@@ -31,9 +31,11 @@ export function CreateHomeworkModal({ isOpen, onClose, groupId, onCreated, hapti
 
     let dueDateISO = null
     if (selectedDate) {
-      const d = new Date(selectedDate)
-      d.setHours(Number(timeHour), Number(timeMinute), 0, 0)
-      dueDateISO = d.toISOString()
+      dueDateISO = zonedWallTimeToUtc(
+        selectedDate,
+        parseClockPart(timeHour, 23),
+        parseClockPart(timeMinute, 59),
+      ).toISOString()
     }
 
     try {
@@ -53,7 +55,7 @@ export function CreateHomeworkModal({ isOpen, onClose, groupId, onCreated, hapti
       setTimeMinute('59')
       setDescription('')
     } catch (err) {
-      setError(err.message || 'Xatolik yuz berdi')
+      setError(err.message || t('errors.generic'))
       haptic?.error?.()
     } finally {
       setLoading(false)
@@ -121,10 +123,10 @@ export function CreateHomeworkModal({ isOpen, onClose, groupId, onCreated, hapti
                   type="button"
                   onClick={() => { haptic?.light?.(); setSelectedDate(null) }}
                   className="ml-auto px-3 py-1.5 rounded-xl bg-primary-container hover:opacity-90 border border-primary/30 text-on-primary-container text-xs font-bold flex items-center gap-1.5 transition-[transform,opacity] active:scale-95 shadow-m3-elevation-1"
-                  title={lang === 'ru' ? 'Сбросить дата/время' : 'Sana/vaqtni tiklash'}
+                  title={t('homework.resetDate')}
                 >
                   <RotateCcw size={13} />
-                  <span>{lang === 'ru' ? 'Сбросить' : 'Tiklash'}</span>
+                  <span>{t('homework.reset')}</span>
                 </button>
               </div>
             )}
@@ -152,7 +154,7 @@ export function CreateHomeworkModal({ isOpen, onClose, groupId, onCreated, hapti
             disabled={!title.trim() || loading}
           >
             <Send size={16} />
-            <span>{loading ? (lang === 'ru' ? 'Отправка...' : 'Yuborilmoqda...') : (lang === 'ru' ? 'Отправить задание' : 'Vazifani yuborish')}</span>
+            <span>{loading ? t('common.sending') : t('homework.send')}</span>
           </button>
         </div>
       </Modal>

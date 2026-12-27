@@ -4,15 +4,11 @@ import {
   Users,
   GraduationCap,
   Building2,
-  TrendingUp,
   AlertTriangle,
   Clock,
   Plus,
-  Share2,
-  Calendar,
   Layers,
   ChevronRight,
-  Sparkles,
 } from 'lucide-react'
 import { BottomNav } from '../../components/layout/BottomNav'
 import { Avatar } from '../../components/ui/Avatar'
@@ -20,6 +16,8 @@ import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
+import { getSubscriptionAccess } from '../../utils/subscriptionErrors'
+import { formatZonedTime, getZonedMonthLabel, getZonedNowParts } from '../../utils/timezone'
 import { useAdminDashboard } from '../../hooks/api/useAdmin'
 
 export default function AdminDashboard() {
@@ -27,9 +25,9 @@ export default function AdminDashboard() {
   const { lang, t } = useI18n()
   const navigate = useNavigate()
 
-  const now = new Date()
-  const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1)
-  const [selectedYear, setSelectedYear] = useState(now.getFullYear())
+  const now = getZonedNowParts()
+  const [selectedMonth, setSelectedMonth] = useState(now.month)
+  const [selectedYear, setSelectedYear] = useState(now.year)
 
   const { data, isLoading, isError, error, refetch, isFetching } = useAdminDashboard(user?.id, selectedMonth, selectedYear)
 
@@ -48,7 +46,7 @@ export default function AdminDashboard() {
         <div className="flex flex-col items-center gap-5">
           <div className="h-10 w-10 rounded-full border-[3px] border-surface-container-highest border-t-brand animate-spin" />
           <p className="m3-label text-on-surface-variant font-medium animate-pulse">
-            {lang === 'ru' ? 'Загрузка данных центра...' : 'Markaz ma\'lumotlari yuklanmoqda...'}
+            {t('admin.loadingHome')}
           </p>
         </div>
       </div>
@@ -81,10 +79,10 @@ export default function AdminDashboard() {
             </div>
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-brand">
-                {lang === 'ru' ? 'Панель управления' : 'Boshqaruv paneli'}
+                {t('admin.panelTitle')}
               </p>
               <h1 className="text-lg font-bold text-on-surface">
-                {center?.name || (lang === 'ru' ? 'Учебный Центр' : "O'quv Markazi")}
+                {center?.name || t('admin.defaultCenter')}
               </h1>
             </div>
           </div>
@@ -99,23 +97,29 @@ export default function AdminDashboard() {
 
       <main className="space-y-6 px-5 pt-5">
         {/* Subscription Banner */}
-        {subscription && (subscription.status === 'expired' || (subscription.daysLeft > 0 && subscription.daysLeft <= 5)) && (
+        {subscription && (getSubscriptionAccess(subscription) === 'expired' || getSubscriptionAccess(subscription) === 'grace' || (subscription.daysLeft > 0 && subscription.daysLeft <= 5)) && (
           <div className={`rounded-3xl border p-4 flex items-center justify-between gap-3 ${
-            subscription.status === 'expired'
+            getSubscriptionAccess(subscription) === 'expired'
               ? 'border-rose-500/40 bg-rose-500/10'
               : 'border-amber-500/40 bg-amber-500/10'
           }`}>
             <div className="min-w-0">
               <p className={`text-xs font-bold flex items-center gap-1.5 ${
-                subscription.status === 'expired' ? 'text-rose-500' : 'text-amber-500'
+                getSubscriptionAccess(subscription) === 'expired' ? 'text-rose-500' : 'text-amber-500'
               }`}>
                 <AlertTriangle size={14} />
-                {subscription.status === 'expired'
-                  ? (lang === 'ru' ? 'Подписка истекла' : 'Obuna muddati tugagan')
-                  : (lang === 'ru' ? `Осталось ${subscription.daysLeft} дн. подписки` : `Obuna tugashiga ${subscription.daysLeft} kun qoldi`)}
+                {getSubscriptionAccess(subscription) === 'expired'
+                  ? t('subscription.expiredTitle')
+                  : getSubscriptionAccess(subscription) === 'grace'
+                    ? t('subscription.graceTitle')
+                    : t('subscription.graceDays', { days: subscription.daysLeft })}
               </p>
               <p className="text-[11px] text-on-surface-variant mt-0.5 truncate">
-                {subscription.plan ? (lang === 'ru' ? subscription.plan.name_ru : subscription.plan.name_uz) : ''}
+                {getSubscriptionAccess(subscription) === 'grace'
+                  ? t('subscription.graceBanner', { days: subscription.graceDaysLeft || 0 })
+                  : getSubscriptionAccess(subscription) === 'expired'
+                    ? t('subscription.expiredBanner')
+                    : (subscription.plan ? (lang === 'ru' ? subscription.plan.name_ru : subscription.plan.name_uz) : '')}
               </p>
             </div>
             <button
@@ -124,10 +128,10 @@ export default function AdminDashboard() {
                 navigate('/admin/subscription')
               }}
               className={`shrink-0 rounded-full px-3.5 py-2 text-xs font-bold text-white ${
-                subscription.status === 'expired' ? 'bg-rose-500' : 'bg-amber-500'
+                getSubscriptionAccess(subscription) === 'expired' ? 'bg-rose-500' : 'bg-amber-500'
               }`}
             >
-              {lang === 'ru' ? 'Оплатить' : "To'lash"}
+              {t('subscription.renew')}
             </button>
           </div>
         )}
@@ -141,12 +145,12 @@ export default function AdminDashboard() {
                 <Users size={18} />
               </div>
               <span className="text-[11px] font-semibold text-on-surface-variant">
-                {lang === 'ru' ? 'Ученики' : 'O\'quvchilar'}
+                {t('admin.studentsLabel')}
               </span>
             </div>
             <p className="mt-3 text-2xl font-extrabold tracking-tight text-on-surface">{totalStudents}</p>
             <p className="text-[11px] text-on-surface-variant">
-              {lang === 'ru' ? 'во всех группах' : 'jami faol o\'quvchi'}
+              {t('admin.studentsHint')}
             </p>
           </div>
 
@@ -163,12 +167,12 @@ export default function AdminDashboard() {
                 <GraduationCap size={18} />
               </div>
               <span className="text-[11px] font-semibold text-on-surface-variant">
-                {lang === 'ru' ? 'Учителя' : 'O\'qituvchilar'}
+                {t('admin.teachersLabel')}
               </span>
             </div>
             <p className="mt-3 text-2xl font-extrabold tracking-tight text-on-surface">{totalTeachers}</p>
             <p className="text-[11px] text-brand flex items-center gap-1 font-medium">
-              {lang === 'ru' ? 'Управление' : 'Boshqarish'} <ChevronRight size={12} />
+              {t('admin.manage')} <ChevronRight size={12} />
             </p>
           </div>
 
@@ -185,12 +189,12 @@ export default function AdminDashboard() {
                 <Layers size={18} />
               </div>
               <span className="text-[11px] font-semibold text-on-surface-variant">
-                {lang === 'ru' ? 'Группы' : 'Guruhlar'}
+                {t('admin.groupsLabel')}
               </span>
             </div>
             <p className="mt-3 text-2xl font-extrabold tracking-tight text-on-surface">{totalGroups}</p>
             <p className="text-[11px] text-brand flex items-center gap-1 font-medium">
-              {lang === 'ru' ? 'Все группы' : 'Barcha guruhlar'} <ChevronRight size={12} />
+              {t('admin.allGroups')} <ChevronRight size={12} />
             </p>
           </div>
 
@@ -207,12 +211,12 @@ export default function AdminDashboard() {
                 <Building2 size={18} />
               </div>
               <span className="text-[11px] font-semibold text-on-surface-variant">
-                {lang === 'ru' ? 'Кабинеты' : 'Xonalar'}
+                {t('admin.roomsLabel')}
               </span>
             </div>
             <p className="mt-3 text-2xl font-extrabold tracking-tight text-on-surface">{totalRooms}</p>
             <p className="text-[11px] text-brand flex items-center gap-1 font-medium">
-              {lang === 'ru' ? 'Аудитории' : 'Auditoriyalar'} <ChevronRight size={12} />
+              {t('admin.auditoriums')} <ChevronRight size={12} />
             </p>
           </div>
         </div>
@@ -221,7 +225,7 @@ export default function AdminDashboard() {
         <section className="rounded-3xl border border-outline-variant/40 bg-surface-container-low p-5 shadow-sm">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-base font-bold text-on-surface">
-              {lang === 'ru' ? 'Касса центра' : 'Markaz kassasi'}
+              {t('admin.treasury')}
             </h2>
             <div className="flex items-center gap-1.5">
               <select
@@ -234,7 +238,7 @@ export default function AdminDashboard() {
               >
                 {[...Array(12)].map((_, i) => (
                   <option key={i + 1} value={i + 1}>
-                    {new Date(selectedYear, i, 1).toLocaleString(lang === 'ru' ? 'ru' : 'uz', { month: 'short' })}
+                    {getZonedMonthLabel(i + 1, lang, 'short')}
                   </option>
                 ))}
               </select>
@@ -246,7 +250,7 @@ export default function AdminDashboard() {
                 }}
                 className="rounded-lg border border-outline-variant/60 bg-surface px-2 py-1 text-[11px] font-bold text-on-surface"
               >
-                {[now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map((yr) => (
+                {[now.year - 1, now.year, now.year + 1].map((yr) => (
                   <option key={yr} value={yr}>{yr}</option>
                 ))}
               </select>
@@ -259,18 +263,18 @@ export default function AdminDashboard() {
           <div className="mt-4 grid grid-cols-2 gap-4">
             <div>
               <p className="text-xs text-on-surface-variant">
-                {lang === 'ru' ? 'Собрано оплат' : 'Yig\'ilgan summa'}
+                {t('admin.collected')}
               </p>
               <p className="mt-1 text-lg font-bold text-emerald-600 dark:text-emerald-400">
-                {formatUZS(earnedRevenue)}
+                {formatUZS(earnedRevenue, false, lang)}
               </p>
             </div>
             <div>
               <p className="text-xs text-on-surface-variant">
-                {lang === 'ru' ? 'Остаток долгов' : 'Qarzdorlik'}
+                {t('admin.remainingDebt')}
               </p>
               <p className="mt-1 text-lg font-bold text-rose-500">
-                {formatUZS(unpaidDebt)}
+                {formatUZS(unpaidDebt, false, lang)}
               </p>
             </div>
           </div>
@@ -285,7 +289,7 @@ export default function AdminDashboard() {
 
           <div className="mt-4 pt-4 border-t border-outline-variant/30 flex justify-between items-center">
             <span className="text-xs text-on-surface-variant font-medium">
-              {lang === 'ru' ? 'Ожидаемый план:' : 'Kutilayotgan reja:'} {formatUZS(totalExpected)}
+              {t('admin.expectedPlan')} {formatUZS(totalExpected, false, lang)}
             </span>
             <button
               onClick={() => {
@@ -294,7 +298,7 @@ export default function AdminDashboard() {
               }}
               className="text-xs font-bold text-brand hover:underline"
             >
-              {lang === 'ru' ? 'Подробнее' : 'Batafsil'} →
+              {t('admin.details')} →
             </button>
           </div>
         </section>
@@ -302,7 +306,7 @@ export default function AdminDashboard() {
         {/* Quick Admin Actions */}
         <section className="space-y-3">
           <h2 className="text-sm font-bold uppercase tracking-wider text-on-surface-variant">
-            {lang === 'ru' ? 'Быстрые действия' : 'Tezkor amallar'}
+            {t('admin.quickActions')}
           </h2>
           <div className="grid grid-cols-2 gap-3">
             <button
@@ -317,10 +321,10 @@ export default function AdminDashboard() {
               </div>
               <div>
                 <p className="text-xs font-bold text-on-surface">
-                  {lang === 'ru' ? '+ Учитель' : '+ O\'qituvchi'}
+                  {t('admin.addTeacher')}
                 </p>
                 <p className="text-[10px] text-on-surface-variant">
-                  {lang === 'ru' ? 'Ссылка-инвайт' : 'Taklif havolasi'}
+                  {t('admin.inviteLink')}
                 </p>
               </div>
             </button>
@@ -337,10 +341,10 @@ export default function AdminDashboard() {
               </div>
               <div>
                 <p className="text-xs font-bold text-on-surface">
-                  {lang === 'ru' ? '+ Кабинет' : '+ Yangi xona'}
+                  {t('admin.addRoom')}
                 </p>
                 <p className="text-[10px] text-on-surface-variant">
-                  {lang === 'ru' ? 'Аудитории' : 'Auditoriyalar'}
+                  {t('admin.auditoriums')}
                 </p>
               </div>
             </button>
@@ -351,7 +355,7 @@ export default function AdminDashboard() {
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold uppercase tracking-wider text-on-surface-variant">
-              {lang === 'ru' ? 'Уроки сегодня в центре' : 'Bugungi darslar jadvali'}
+              {t('admin.todayLessons')}
             </h2>
             <span className="rounded-full bg-surface-container px-2.5 py-0.5 text-xs font-semibold text-on-surface-variant">
               {todaySessions.length}
@@ -362,16 +366,16 @@ export default function AdminDashboard() {
             <div className="rounded-2xl border border-dashed border-outline-variant/60 p-6 text-center text-on-surface-variant">
               <Clock size={28} className="mx-auto mb-2 opacity-50" />
               <p className="text-xs">
-                {lang === 'ru' ? 'На сегодня занятий не запланировано' : 'Bugun markazda darslar belgilanmagan'}
+                {t('admin.noTodayLessons')}
               </p>
             </div>
           ) : (
             <div className="space-y-2">
               {todaySessions.map((session) => {
-                const time = new Date(session.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                const time = formatZonedTime(session.scheduled_at, lang)
                 const teacherName = session.group?.teacher
                   ? `${session.group.teacher.first_name} ${session.group.teacher.last_name || ''}`.trim()
-                  : (lang === 'ru' ? 'Преподаватель' : 'O\'qituvchi')
+                  : t('admin.teacherFallback')
 
                 return (
                   <div
@@ -393,12 +397,18 @@ export default function AdminDashboard() {
                       className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                         session.status === 'done'
                           ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
-                          : session.status === 'ongoing'
+                          : session.status === 'ongoing' || session.status === 'pending_review'
                           ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
                           : 'bg-surface-container text-on-surface-variant'
                       }`}
                     >
-                      {session.status}
+                      {session.status === 'done'
+                        ? t('common.done')
+                        : session.status === 'ongoing'
+                          ? t('common.inProgress')
+                          : session.status === 'pending_review'
+                            ? t('common.pendingReview')
+                            : t('common.upcoming')}
                     </span>
                   </div>
                 )

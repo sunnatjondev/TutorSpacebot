@@ -11,16 +11,11 @@ export function QueryErrorState({
   compact = false,
   className = '',
 }) {
-  const { lang } = useI18n()
-  const isRu = lang === 'ru'
+  const { t } = useI18n()
 
-  const heading = title || (isRu ? 'Не удалось загрузить данные' : "Ma'lumotlarni yuklab bo'lmadi")
-  const detail = description || error?.message || (
-    isRu
-      ? 'Проверьте соединение с интернетом и попробуйте ещё раз.'
-      : "Internet aloqasini tekshiring va qayta urinib ko'ring."
-  )
-  const retryLabel = isRu ? 'Повторить' : 'Qayta urinish'
+  const heading = title || t('errors.loadFailed')
+  const detail = description || error?.message || t('errors.loadHint')
+  const retryLabel = t('common.retry')
 
   if (compact) {
     return (

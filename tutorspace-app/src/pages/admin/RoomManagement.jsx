@@ -3,9 +3,6 @@ import {
   Building2,
   Plus,
   Trash2,
-  Users,
-  Layers,
-  ChevronRight,
 } from 'lucide-react'
 import { BottomNav } from '../../components/layout/BottomNav'
 import { Modal } from '../../components/ui/Modal'
@@ -19,8 +16,8 @@ import {
 } from '../../hooks/api/useAdmin'
 
 export default function RoomManagement() {
-  const { user, haptic } = useTelegram()
-  const { lang } = useI18n()
+  const { user, haptic, showAlert, showConfirm } = useTelegram()
+  const { t } = useI18n()
 
   const { data: roomsData, isLoading, isError, error, refetch, isFetching } = useAdminRooms(user?.id)
   const createRoomMutation = useAdminCreateRoom()
@@ -29,7 +26,7 @@ export default function RoomManagement() {
   const [addModalOpen, setAddModalOpen] = useState(false)
   const [roomName, setRoomName] = useState('')
   const [roomCapacity, setRoomCapacity] = useState('15')
-  const [roomColor, setRoomColor] = useState('blue')
+  const roomColor = 'blue'
 
   const rooms = roomsData?.rooms || []
 
@@ -48,19 +45,20 @@ export default function RoomManagement() {
       setAddModalOpen(false)
     } catch {
       haptic?.error?.()
-      alert(lang === 'ru' ? 'Ошибка создания кабинета' : 'Xona yaratishda xatolik yuz berdi')
+      await showAlert(t('admin.createRoomError'))
     }
   }
 
   const handleDeleteRoom = async (roomId) => {
-    if (!confirm(lang === 'ru' ? 'Удалить этот кабинет?' : 'Ushbu xonani o\'chirmoqchimisiz?')) return
+    const confirmed = await showConfirm(t('admin.deleteRoomConfirm'))
+    if (!confirmed) return
     haptic?.warning?.()
     try {
       await deleteRoomMutation.mutateAsync(roomId)
       haptic?.success?.()
     } catch {
       haptic?.error?.()
-      alert(lang === 'ru' ? 'Ошибка при удалении' : 'O\'chirishda xatolik yuz berdi')
+      await showAlert(t('admin.deleteRoomError'))
     }
   }
 
@@ -75,10 +73,10 @@ export default function RoomManagement() {
             </div>
             <div>
               <h1 className="text-lg font-bold text-on-surface">
-                {lang === 'ru' ? 'Кабинеты и Аудитории' : 'Xonalar va Auditoriyalar'}
+                {t('admin.roomsTitle')}
               </h1>
               <p className="text-xs text-on-surface-variant">
-                {lang === 'ru' ? 'Управление помещениями центра' : 'Markaz xonalari va sig\'imi'}
+                {t('admin.roomsSubtitle')}
               </p>
             </div>
           </div>
@@ -90,7 +88,7 @@ export default function RoomManagement() {
             className="flex items-center gap-1.5 rounded-full bg-brand px-3.5 py-2 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
           >
             <Plus size={16} />
-            <span>{lang === 'ru' ? 'Добавить' : 'Qo\'shish'}</span>
+            <span>{t('admin.add')}</span>
           </button>
         </div>
       </header>
@@ -100,18 +98,16 @@ export default function RoomManagement() {
           <QueryErrorState error={error} onRetry={refetch} retrying={isFetching} />
         ) : isLoading ? (
           <div className="py-12 text-center text-on-surface-variant text-sm animate-pulse">
-            {lang === 'ru' ? 'Загрузка аудиторий...' : 'Xonalar yuklanmoqda...'}
+            {t('admin.loadingRooms')}
           </div>
         ) : rooms.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-outline-variant/60 p-8 text-center text-on-surface-variant">
             <Building2 size={36} className="mx-auto mb-3 opacity-40 text-brand" />
             <p className="text-sm font-bold text-on-surface">
-              {lang === 'ru' ? 'Кабинеты еще не созданы' : 'Markazda hali xonalar yo\'q'}
+              {t('admin.noRooms')}
             </p>
             <p className="mt-1 text-xs text-on-surface-variant">
-              {lang === 'ru'
-                ? 'Добавьте аудитории, чтобы привязывать к ним группы и занятия.'
-                : 'Darslar va guruhlarni biriktirish uchun yangi xona qo\'shing.'}
+              {t('admin.noRoomsHint')}
             </p>
           </div>
         ) : (
@@ -132,7 +128,7 @@ export default function RoomManagement() {
                       <div>
                         <h2 className="text-sm font-bold text-on-surface">{room.name}</h2>
                         <p className="text-xs text-on-surface-variant">
-                          {lang === 'ru' ? 'Вместимость:' : 'Sig\'imi:'} {room.capacity} {lang === 'ru' ? 'мест' : 'o\'rin'}
+                          {t('admin.capacity')} {room.capacity} {t('admin.seats')}
                         </p>
                       </div>
                     </div>
@@ -147,7 +143,7 @@ export default function RoomManagement() {
                   {activeGroups.length > 0 && (
                     <div className="mt-3.5 border-t border-outline-variant/30 pt-3">
                       <p className="text-[11px] font-semibold text-on-surface-variant mb-1.5">
-                        {lang === 'ru' ? 'Занимаемые группы:' : 'Ushbu xonadagi guruhlar:'}
+                        {t('admin.roomGroups')}
                       </p>
                       <div className="flex flex-wrap gap-1.5">
                         {activeGroups.map((g) => (
@@ -172,25 +168,25 @@ export default function RoomManagement() {
       <Modal
         isOpen={addModalOpen}
         onClose={() => setAddModalOpen(false)}
-        title={lang === 'ru' ? 'Новый кабинет' : 'Yangi auditoriya / xona'}
+        title={t('admin.newRoom')}
       >
         <div className="space-y-4">
           <div>
             <label className="mb-1.5 block text-xs font-bold text-on-surface-variant">
-              {lang === 'ru' ? 'Название кабинета' : 'Xona nomi'}
+              {t('admin.roomName')}
             </label>
             <input
               className="m3-input"
               value={roomName}
               onChange={(e) => setRoomName(e.target.value)}
-              placeholder={lang === 'ru' ? 'Например: Кабинет 1 (Физика)' : 'Masalan: 1-xona (Ingliz tili)'}
+              placeholder={t('admin.roomNamePlaceholder')}
               autoFocus
             />
           </div>
 
           <div>
             <label className="mb-1.5 block text-xs font-bold text-on-surface-variant">
-              {lang === 'ru' ? 'Вместимость (человек)' : 'Sig\'imi (o\'quvchi soni)'}
+              {t('admin.roomCapacity')}
             </label>
             <input
               type="number"
@@ -204,7 +200,7 @@ export default function RoomManagement() {
             onClick={handleCreateRoom}
             className="w-full rounded-2xl bg-brand py-3.5 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
           >
-            {lang === 'ru' ? 'Создать кабинет' : 'Xonani saqlash'}
+            {t('admin.saveRoom')}
           </button>
         </div>
       </Modal>

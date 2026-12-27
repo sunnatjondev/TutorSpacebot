@@ -4,6 +4,7 @@ import { Modal } from '../../../components/ui/Modal'
 import { QueryErrorState } from '../../../components/ui/m3/QueryErrorState'
 import { useDeleteGroupHomework } from '../../../hooks/api/useGroups'
 import { CreateHomeworkModal } from './CreateHomeworkModal.jsx'
+import { formatZonedDate, formatZonedTime, zonedDateTimeToUtc, getZonedNowParts } from '../../../utils/timezone'
 
 export function HomeworkSection({
   groupId,
@@ -21,8 +22,8 @@ export function HomeworkSection({
   const [selectedTask, setSelectedTask] = useState(null)
   const deleteHomeworkMutation = useDeleteGroupHomework()
 
-  const todayStart = new Date()
-  todayStart.setHours(0, 0, 0, 0)
+  const nowParts = getZonedNowParts()
+  const todayStart = zonedDateTimeToUtc(nowParts.year, nowParts.month, nowParts.day)
   const activeHomework = (homework || []).filter((h) => !h.due_at || new Date(h.due_at) >= todayStart)
 
   return (
@@ -41,7 +42,7 @@ export function HomeworkSection({
             title={t('homework.createTitle')}
           >
             <Plus size={14} />
-            <span>{lang === 'ru' ? 'Задание' : 'Vazifa'}</span>
+            <span>{t('homework.addShort')}</span>
           </button>
         </div>
 
@@ -54,7 +55,7 @@ export function HomeworkSection({
             ) : (
               activeHomework.map((item) => {
                 const dueStr = item.due_at
-                  ? new Date(item.due_at).toLocaleDateString(lang === 'ru' ? 'ru-RU' : 'uz-UZ', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+                  ? `${formatZonedDate(item.due_at, lang, { month: 'short', day: 'numeric' })} ${formatZonedTime(item.due_at, lang)}`
                   : '—'
                 return (
                   <div
@@ -77,7 +78,7 @@ export function HomeworkSection({
                     <div className="mt-1.5 flex items-center gap-1.5">
                       <CheckCircle size={12} className={item.doneCount === item.totalCount && item.totalCount > 0 ? 'text-success' : 'text-on-surface-variant'} />
                       <span className="text-[10px] text-on-surface-variant font-medium">
-                        {t('homework.completed') || 'Bajarildi'}: <span className="text-on-surface font-bold">{item.doneCount || 0}</span> / {item.totalCount || 0}
+                        {t('homework.completed')}: <span className="text-on-surface font-bold">{item.doneCount || 0}</span> / {item.totalCount || 0}
                       </span>
                     </div>
                   </div>
@@ -96,19 +97,19 @@ export function HomeworkSection({
                 {t('homework.dueDate')}
               </span>
               <span className="text-xs font-medium text-on-surface-variant">
-                {selectedTask.due_at ? new Date(selectedTask.due_at).toLocaleDateString(lang === 'ru' ? 'ru-RU' : 'uz-UZ', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
+                {selectedTask.due_at ? `${formatZonedDate(selectedTask.due_at, lang, { month: 'short', day: 'numeric' })} ${formatZonedTime(selectedTask.due_at, lang)}` : '—'}
               </span>
             </div>
             <div className="rounded-xl bg-surface-high p-4 text-sm text-on-surface">
               {selectedTask.description ? (
                 <p className="whitespace-pre-wrap leading-relaxed">{selectedTask.description}</p>
               ) : (
-                <p className="italic text-on-surface-variant">{t('studentHome.noDescription') || 'Описание отсутствует'}</p>
+                <p className="italic text-on-surface-variant">{t('studentHome.noDescription')}</p>
               )}
             </div>
 
             <div className="rounded-xl border border-outline-variant/30 p-4 flex items-center justify-between bg-surface-high/50">
-              <span className="text-sm font-semibold text-on-surface">{t('homework.completed') || 'Bajarildi'}</span>
+              <span className="text-sm font-semibold text-on-surface">{t('homework.completed')}</span>
               <div className="flex items-center gap-2">
                 <span className="text-lg font-bold text-on-surface">{selectedTask.doneCount || 0}</span>
                 <span className="text-on-surface-variant">/ {selectedTask.totalCount || 0}</span>
@@ -118,7 +119,7 @@ export function HomeworkSection({
             <button
               onClick={async () => {
                 haptic?.heavy()
-                const confirmed = await showConfirm(t('homework.deleteConfirm') || 'Rostdan ham bu vazifani o`chirmoqchimisiz?')
+                const confirmed = await showConfirm(t('homework.deleteConfirm'))
                 if (confirmed) {
                   try {
                     await deleteHomeworkMutation.mutateAsync(selectedTask.id)
@@ -131,7 +132,7 @@ export function HomeworkSection({
               }}
               className="w-full flex items-center justify-center gap-2 h-12 rounded-[16px] bg-error-container text-on-error-container font-bold active:scale-95 transition-transform"
             >
-              <Trash2 size={18} /> {t('common.delete') || 'O`chirish'}
+              <Trash2 size={18} /> {t('common.delete')}
             </button>
           </div>
         )}

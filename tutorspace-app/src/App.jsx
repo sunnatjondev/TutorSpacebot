@@ -44,29 +44,25 @@ const ParentSettings = lazy(() => import('./pages/parent/ParentSettings'))
 
 
 function LoadingScreen() {
+  const { t } = useI18n()
   return (
     <div className="min-h-screen bg-surface-lowest flex items-center justify-center">
       <div className="flex flex-col items-center gap-5">
         <div className="h-10 w-10 rounded-full border-[3px] border-surface-container-highest border-t-brand animate-spin" />
-        <p className="m3-label text-on-surface-variant font-medium animate-pulse">Yuklanmoqda...</p>
+        <p className="m3-label text-on-surface-variant font-medium animate-pulse">{t('auth.loading')}</p>
       </div>
     </div>
   )
 }
 
 function SessionExpiredScreen({ error }) {
-  const { lang } = useI18n()
-  const isRu = lang === 'ru'
+  const { t } = useI18n()
   const canClose = canCloseTelegram()
 
-  const title = isRu ? 'Сессия Telegram истекла' : 'Telegram sessiyasi tugadi'
+  const title = t('auth.sessionTitle')
   const description = error?.code === 'AUTH_MISSING'
-    ? (isRu
-      ? 'Не удалось подтвердить запуск из Telegram. Закройте и заново откройте Mini App.'
-      : "Telegram orqali kirishni tasdiqlab bo'lmadi. Mini App'ni yopib, qaytadan oching.")
-    : (isRu
-      ? 'Срок действия авторизации истёк или подпись недействительна. Переоткройте Mini App, чтобы продолжить.'
-      : "Avtorizatsiya muddati tugagan yoki imzo noto'g'ri. Davom etish uchun Mini App'ni qaytadan oching.")
+    ? t('auth.sessionMissing')
+    : t('auth.sessionExpired')
 
   return (
     <div className="min-h-screen bg-surface-lowest text-on-surface flex items-center justify-center px-6">
@@ -79,7 +75,7 @@ function SessionExpiredScreen({ error }) {
             className="m3-btn-filled w-full"
             onClick={() => window.location.reload()}
           >
-            {isRu ? 'Обновить' : 'Qayta yuklash'}
+            {t('auth.reload')}
           </button>
           {canClose && (
             <button
@@ -87,7 +83,7 @@ function SessionExpiredScreen({ error }) {
               className="m3-btn-outline w-full"
               onClick={() => closeTelegram()}
             >
-              {isRu ? 'Закрыть Mini App' : "Mini App'ni yopish"}
+              {t('auth.closeApp')}
             </button>
           )}
         </div>
@@ -98,6 +94,7 @@ function SessionExpiredScreen({ error }) {
 
 function AuthGate({ onSessionExpired }) {
   const { user, ready } = useTelegram()
+  const { t } = useI18n()
   const navigate = useNavigate()
   const [checking, setChecking] = useState(true)
 
@@ -123,22 +120,22 @@ function AuthGate({ onSessionExpired }) {
             const claimRes = await joinStudentClaim(claimToken)
             if (claimRes.success || claimRes.user) {
               dbUser = { ...(claimRes.user || {}), role: 'student' }
-              await showTelegramAlert("Telegram profilingiz talaba kartasiga ulandi! 🎉")
+              await showTelegramAlert(t('auth.claimLinked'))
             } else {
-              const claimErr = claimRes.error || "Bog'lash havolasi yaroqsiz yoki muddati tugagan ❌"
+              const claimErr = claimRes.error || t('auth.claimInvalid')
               await showTelegramAlert(claimErr)
             }
           } else if (inviteToken) {
             const joinRes = await joinGroupByToken(inviteToken)
             if (joinRes.success) {
               dbUser = { ...dbUser, role: joinRes.role }
-              await showTelegramAlert(`Tabriklaymiz! Siz "${joinRes.groupName}" guruhiga qo'shildingiz! 🎉`)
+              await showTelegramAlert(t('auth.inviteJoined', { name: joinRes.groupName }))
             } else {
               const errMsg = joinRes.code === 'subscription_expired'
-                ? "Ushbu o'quv markazining obunasi tugagan. O'qituvchi bilan bog'laning."
+                ? t('auth.inviteExpired')
                 : joinRes.code === 'plan_limit_reached'
-                ? "Markaz tarifidagi o'quvchilar limitiga yetilgan. O'qituvchi bilan bog'laning."
-                : 'Guruh topilmadi yoki taklif havolasi yaroqsiz ❌'
+                ? t('auth.inviteLimit')
+                : t('auth.inviteInvalid')
               await showTelegramAlert(errMsg)
             }
           }
@@ -188,7 +185,7 @@ function AuthGate({ onSessionExpired }) {
     }
 
     checkUser()
-  }, [ready, user, navigate, onSessionExpired])
+  }, [ready, user, navigate, onSessionExpired, t])
 
   if (checking) {
     return <LoadingScreen />
@@ -200,7 +197,7 @@ function AuthGate({ onSessionExpired }) {
         <div className="max-w-sm text-center space-y-3">
           <h1 className="text-2xl font-extrabold text-on-surface">TutorSpace</h1>
           <p className="text-on-surface-variant text-sm">
-            Ilovani ishga tushirish uchun TutorSpace mini app&apos;ni Telegram ichida oching.
+            {t('auth.openInTelegram')}
           </p>
         </div>
       </div>

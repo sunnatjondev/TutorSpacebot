@@ -1,10 +1,11 @@
-import { Users, CalendarDays, Send, BookOpen, Clock } from 'lucide-react'
+import { Users, CalendarDays, Send, BookOpen } from 'lucide-react'
 import { BottomNav } from '../../components/layout/BottomNav'
 import { Avatar } from '../../components/ui/Avatar'
 import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { useStudentGroups } from '../../hooks/api/useStudent'
+import { formatZonedDate, formatZonedTime } from '../../utils/timezone'
 
 export default function StudentGroups() {
   const { user } = useTelegram()
@@ -21,14 +22,10 @@ export default function StudentGroups() {
           id: group.id,
           name: group.name || group.subject,
           subject: group.subject || '—',
-          teacher: `${teacher.first_name || ''} ${teacher.last_name || ''}`.trim() || (lang === 'ru' ? 'Преподаватель' : "O'qituvchi"),
+          teacher: `${teacher.first_name || ''} ${teacher.last_name || ''}`.trim() || t('studentGroups.teacherFallback'),
           studentsCount: group.group_members?.[0]?.count ?? 0,
           nextLesson: nextLesson?.scheduled_at
-            ? new Date(nextLesson.scheduled_at).toLocaleDateString(lang === 'ru' ? 'ru-RU' : 'uz-UZ', {
-                weekday: 'short',
-                hour: '2-digit',
-                minute: '2-digit',
-              })
+            ? `${formatZonedDate(nextLesson.scheduled_at, lang, { weekday: 'short' })} ${formatZonedTime(nextLesson.scheduled_at, lang)}`
             : '—',
           telegramLink: group.telegram_group_link,
         }
@@ -41,7 +38,7 @@ export default function StudentGroups() {
         <div>
           <h1 className="m3-display-md text-on-surface">{t('studentGroups.title')}</h1>
           <p className="text-xs text-on-surface-variant mt-0.5">
-            {lang === 'ru' ? 'Список всех ваших учебных групп' : 'Siz a\'zo bo\'lgan barcha guruhlar'}
+            {t('studentGroups.subtitle')}
           </p>
         </div>
 
@@ -86,7 +83,7 @@ export default function StudentGroups() {
                 <Avatar name={group.teacher} size="md" />
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-on-surface truncate">{group.teacher}</p>
-                  <p className="text-[10px] text-on-surface-variant mt-0.5">{t('studentGroups.teacher') || (lang === 'ru' ? 'Преподаватель' : 'O\'qituvchi')}</p>
+                  <p className="text-[10px] text-on-surface-variant mt-0.5">{t('studentGroups.teacher')}</p>
                 </div>
               </div>
 
@@ -115,12 +112,10 @@ export default function StudentGroups() {
                 <BookOpen size={30} />
               </div>
               <p className="text-sm font-medium">
-                {lang === 'ru' ? 'Вы еще не состоите ни в одной группе' : 'Siz hali hech qaysi guruhga qo\'shilmagansiz'}
+                {t('studentGroups.empty')}
               </p>
               <p className="text-xs text-on-surface-variant/70 max-w-xs mx-auto">
-                {lang === 'ru'
-                  ? 'Попросите преподавателя отправить ссылку-приглашение в группу.'
-                  : 'O\'qituvchingizdan guruhga qo\'shilish havolasini so\'rang.'}
+                {t('studentGroups.emptyHint')}
               </p>
             </div>
           )}

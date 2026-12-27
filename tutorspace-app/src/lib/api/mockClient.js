@@ -1,5 +1,6 @@
 // @ts-check
 import { getPreviewRole } from '../telegram/bridge.js'
+import { LS_PREVIEW_SUBSCRIPTION_KEY } from '../constants.js'
 
 /**
  * @typedef {import('./types.js').ApiClient} ApiClient
@@ -76,6 +77,7 @@ function createInitialStore() {
       language: 'uz',
       lesson_reminders_enabled: true,
       payment_alerts_enabled: true,
+      post_lesson_enabled: false,
       salary_type: 'fixed',
       salary_rate: 0,
       created_at: atMonth(-8, 1).toISOString(),
@@ -92,6 +94,7 @@ function createInitialStore() {
       language: 'uz',
       lesson_reminders_enabled: true,
       payment_alerts_enabled: true,
+      post_lesson_enabled: false,
       salary_type: 'percent',
       salary_rate: 45,
       created_at: atMonth(-6, 5).toISOString(),
@@ -108,6 +111,7 @@ function createInitialStore() {
       language: 'uz',
       lesson_reminders_enabled: true,
       payment_alerts_enabled: true,
+      post_lesson_enabled: false,
       salary_type: 'fixed',
       salary_rate: 120000,
       created_at: atMonth(-5, 12).toISOString(),
@@ -186,6 +190,7 @@ function createInitialStore() {
       role: 'student',
       center_id: CENTER_ID,
       language: 'uz',
+      linked_other_center: true,
       created_at: atMonth(0, 2).toISOString(),
     },
     {
@@ -291,7 +296,7 @@ function createInitialStore() {
 
   const sessions = [
     { id: 'ses-1', group_id: 'grp-1', scheduled_at: atDay(-3, 14, 0), duration_min: 90, status: 'done', notes: 'Reading Task 1–2 reviewed' },
-    { id: 'ses-2', group_id: 'grp-1', scheduled_at: atDay(-1, 14, 0), duration_min: 90, status: 'upcoming', notes: '' },
+    { id: 'ses-2', group_id: 'grp-1', scheduled_at: atDay(-1, 14, 0), duration_min: 90, status: 'pending_review', notes: '' },
     { id: 'ses-3', group_id: 'grp-1', scheduled_at: atDay(0, 14, 0), duration_min: 90, status: 'upcoming', notes: 'Speaking Mock Part 2' },
     { id: 'ses-4', group_id: 'grp-2', scheduled_at: atDay(0, 17, 30), duration_min: 90, status: 'upcoming', notes: '' },
     { id: 'ses-5', group_id: 'grp-1', scheduled_at: atDay(2, 14, 0), duration_min: 90, status: 'upcoming', notes: '' },
@@ -361,17 +366,17 @@ function createInitialStore() {
   ]
 
   const payments = [
-    { id: 'pay-1', student_id: 'u-student-1', teacher_id: 'u-teacher-1', group_id: 'grp-1', amount: 650000, status: 'paid', method: 'click', note: '', period_month: curMonth, period_year: curYear, paid_at: atDay(-2, 11, 0), created_at: atMonth(0, 1).toISOString() },
-    { id: 'pay-2', student_id: 'u-student-3', teacher_id: 'u-teacher-1', group_id: 'grp-1', amount: 650000, status: 'unpaid', method: null, note: '', period_month: curMonth, period_year: curYear, paid_at: null, created_at: atMonth(0, 1).toISOString() },
-    { id: 'pay-3', student_id: 'u-student-4', teacher_id: 'u-teacher-1', group_id: 'grp-1', amount: 650000, status: 'paid', method: 'cash', note: '', period_month: curMonth, period_year: curYear, paid_at: atDay(-1, 15, 0), created_at: atMonth(0, 1).toISOString() },
-    { id: 'pay-4', student_id: 'u-student-5', teacher_id: 'u-teacher-1', group_id: 'grp-1', amount: 650000, status: 'partial', method: 'card', note: '300k paid', period_month: curMonth, period_year: curYear, paid_at: null, created_at: atMonth(0, 1).toISOString() },
-    { id: 'pay-5', student_id: 'u-student-2', teacher_id: 'u-teacher-1', group_id: 'grp-2', amount: 480000, status: 'paid', method: 'payme', note: '', period_month: curMonth, period_year: curYear, paid_at: atDay(-3, 14, 0), created_at: atMonth(0, 5).toISOString() },
-    { id: 'pay-6', student_id: 'u-student-6', teacher_id: 'u-teacher-1', group_id: 'grp-2', amount: 480000, status: 'unpaid', method: null, note: '', period_month: curMonth, period_year: curYear, paid_at: null, created_at: atMonth(0, 5).toISOString() },
-    { id: 'pay-7', student_id: 'u-student-1', teacher_id: 'u-teacher-2', group_id: 'grp-3', amount: 520000, status: 'unpaid', method: null, note: '', period_month: curMonth, period_year: curYear, paid_at: null, created_at: atMonth(0, 10).toISOString() },
-    { id: 'pay-8', student_id: 'u-student-2', teacher_id: 'u-teacher-2', group_id: 'grp-3', amount: 520000, status: 'paid', method: 'cash', note: '', period_month: curMonth, period_year: curYear, paid_at: atDay(-4, 12, 0), created_at: atMonth(0, 10).toISOString() },
-    { id: 'pay-9', student_id: 'u-student-1', teacher_id: 'u-teacher-1', group_id: 'grp-1', amount: 650000, status: 'paid', method: 'click', note: '', period_month: prevMonth, period_year: prevYear, paid_at: atMonth(-1, 5).toISOString(), created_at: atMonth(-1, 1).toISOString() },
-    { id: 'pay-10', student_id: 'u-student-3', teacher_id: 'u-teacher-1', group_id: 'grp-1', amount: 650000, status: 'paid', method: 'cash', note: '', period_month: prevMonth, period_year: prevYear, paid_at: atMonth(-1, 8).toISOString(), created_at: atMonth(-1, 1).toISOString() },
-    { id: 'pay-11', student_id: 'u-student-4', teacher_id: 'u-teacher-1', group_id: 'grp-1', amount: 650000, status: 'paid', method: 'payme', note: '', period_month: prevMonth, period_year: prevYear, paid_at: atMonth(-1, 9).toISOString(), created_at: atMonth(-1, 1).toISOString() },
+    { id: 'pay-1', student_id: 'u-student-1', teacher_id: 'u-teacher-1', group_id: 'grp-1', amount: 650000, paid_amount: 650000, status: 'paid', method: 'click', note: '', period_month: curMonth, period_year: curYear, paid_at: atDay(-2, 11, 0), created_at: atMonth(0, 1).toISOString() },
+    { id: 'pay-2', student_id: 'u-student-3', teacher_id: 'u-teacher-1', group_id: 'grp-1', amount: 650000, paid_amount: 0, status: 'unpaid', method: null, note: '', period_month: curMonth, period_year: curYear, paid_at: null, created_at: atMonth(0, 1).toISOString() },
+    { id: 'pay-3', student_id: 'u-student-4', teacher_id: 'u-teacher-1', group_id: 'grp-1', amount: 650000, paid_amount: 650000, status: 'paid', method: 'cash', note: '', period_month: curMonth, period_year: curYear, paid_at: atDay(-1, 15, 0), created_at: atMonth(0, 1).toISOString() },
+    { id: 'pay-4', student_id: 'u-student-5', teacher_id: 'u-teacher-1', group_id: 'grp-1', amount: 650000, paid_amount: 300000, status: 'partial', method: 'card', note: '300k paid', period_month: curMonth, period_year: curYear, paid_at: null, created_at: atMonth(0, 1).toISOString() },
+    { id: 'pay-5', student_id: 'u-student-2', teacher_id: 'u-teacher-1', group_id: 'grp-2', amount: 480000, paid_amount: 480000, status: 'paid', method: 'payme', note: '', period_month: curMonth, period_year: curYear, paid_at: atDay(-3, 14, 0), created_at: atMonth(0, 5).toISOString() },
+    { id: 'pay-6', student_id: 'u-student-6', teacher_id: 'u-teacher-1', group_id: 'grp-2', amount: 480000, paid_amount: 0, status: 'unpaid', method: null, note: '', period_month: curMonth, period_year: curYear, paid_at: null, created_at: atMonth(0, 5).toISOString() },
+    { id: 'pay-7', student_id: 'u-student-1', teacher_id: 'u-teacher-2', group_id: 'grp-3', amount: 520000, paid_amount: 0, status: 'unpaid', method: null, note: '', period_month: curMonth, period_year: curYear, paid_at: null, created_at: atMonth(0, 10).toISOString() },
+    { id: 'pay-8', student_id: 'u-student-2', teacher_id: 'u-teacher-2', group_id: 'grp-3', amount: 520000, paid_amount: 520000, status: 'paid', method: 'cash', note: '', period_month: curMonth, period_year: curYear, paid_at: atDay(-4, 12, 0), created_at: atMonth(0, 10).toISOString() },
+    { id: 'pay-9', student_id: 'u-student-1', teacher_id: 'u-teacher-1', group_id: 'grp-1', amount: 650000, paid_amount: 650000, status: 'paid', method: 'click', note: '', period_month: prevMonth, period_year: prevYear, paid_at: atMonth(-1, 5).toISOString(), created_at: atMonth(-1, 1).toISOString() },
+    { id: 'pay-10', student_id: 'u-student-3', teacher_id: 'u-teacher-1', group_id: 'grp-1', amount: 650000, paid_amount: 650000, status: 'paid', method: 'cash', note: '', period_month: prevMonth, period_year: prevYear, paid_at: atMonth(-1, 8).toISOString(), created_at: atMonth(-1, 1).toISOString() },
+    { id: 'pay-11', student_id: 'u-student-4', teacher_id: 'u-teacher-1', group_id: 'grp-1', amount: 650000, paid_amount: 650000, status: 'paid', method: 'payme', note: '', period_month: prevMonth, period_year: prevYear, paid_at: atMonth(-1, 9).toISOString(), created_at: atMonth(-1, 1).toISOString() },
   ]
 
   const salaryPayouts = [
@@ -406,6 +411,9 @@ function createInitialStore() {
     daysLeft: 16,
     autoRenew: true,
     auto_renew: true,
+    access: 'active',
+    graceEndsAt: atDay(19, 23, 59),
+    graceDaysLeft: 0,
     plan: plans[1],
     limits: { maxTeachers: 5, maxGroups: 15, maxStudents: 150 },
   }
@@ -455,6 +463,78 @@ export function resetMockStore() {
 function getCurrentUser() {
   const role = getPreviewRole()
   return store.users.find((u) => u.role === role) || store.users[1]
+}
+
+function mockError(message, { status, code } = {}) {
+  const err = /** @type {Error & { status?: number, code?: string }} */ (new Error(message))
+  if (status) err.status = status
+  if (code) err.code = code
+  return err
+}
+
+function getPreviewSubscriptionAccess() {
+  try {
+    const value = localStorage.getItem(LS_PREVIEW_SUBSCRIPTION_KEY)
+    if (value === 'grace' || value === 'expired' || value === 'active') return value
+  } catch {
+    // Ignore storage failures in private browsing.
+  }
+  return 'active'
+}
+
+function applyPreviewSubscription() {
+  const access = getPreviewSubscriptionAccess()
+  const now = Date.now()
+  if (access === 'grace') {
+    store.subscription.access = 'grace'
+    store.subscription.active = true
+    store.subscription.status = 'expired'
+    store.subscription.daysLeft = 0
+    store.subscription.graceDaysLeft = 2
+    store.subscription.expiresAt = new Date(now - 12 * 60 * 60 * 1000).toISOString()
+    store.subscription.expires_at = store.subscription.expiresAt
+    store.subscription.graceEndsAt = new Date(now + 2 * 24 * 60 * 60 * 1000).toISOString()
+    return
+  }
+  if (access === 'expired') {
+    store.subscription.access = 'expired'
+    store.subscription.active = false
+    store.subscription.status = 'expired'
+    store.subscription.daysLeft = 0
+    store.subscription.graceDaysLeft = 0
+    store.subscription.expiresAt = new Date(now - 5 * 24 * 60 * 60 * 1000).toISOString()
+    store.subscription.expires_at = store.subscription.expiresAt
+    store.subscription.graceEndsAt = new Date(now - 2 * 24 * 60 * 60 * 1000).toISOString()
+    return
+  }
+  store.subscription.access = 'active'
+  store.subscription.active = true
+  store.subscription.status = 'active'
+  store.subscription.daysLeft = 16
+  store.subscription.graceDaysLeft = 0
+}
+
+function assertMockWrite({ addCapacity = false } = {}) {
+  applyPreviewSubscription()
+  const access = store.subscription.access
+  if (access === 'expired') {
+    throw mockError('subscription_expired', { status: 402, code: 'SUBSCRIPTION_EXPIRED' })
+  }
+  if (addCapacity && access === 'grace') {
+    throw mockError('subscription_grace_read_only', { status: 402, code: 'SUBSCRIPTION_GRACE_READ_ONLY' })
+  }
+}
+
+function paymentPaidAmount(payment) {
+  if (!payment) return 0
+  if (payment.paid_amount != null) return Math.max(Number(payment.paid_amount) || 0, 0)
+  if (payment.status === 'paid') return Math.max(Number(payment.amount) || 0, 0)
+  return 0
+}
+
+function encodeCsv(csv, filename) {
+  const base64Csv = btoa(unescape(encodeURIComponent(csv)))
+  return { ok: true, data: base64Csv, filename }
 }
 
 /** @param {string} id */
@@ -615,6 +695,7 @@ export const mockClient = {
 
   async fetchTeacherDashboard(month, year) {
     await delay()
+    applyPreviewSubscription()
     const user = getCurrentUser()
     const groups = visibleGroupsFor(user)
     const groupIds = new Set(groups.map((g) => g.id))
@@ -642,7 +723,7 @@ export const mockClient = {
       .map((s) => decorateSession(s))
 
     const overdueSessions = store.sessions
-      .filter((s) => groupIds.has(s.group_id) && s.status === 'upcoming' && new Date(s.scheduled_at).toDateString() !== todayStr && new Date(s.scheduled_at) < now)
+      .filter((s) => groupIds.has(s.group_id) && (s.status === 'upcoming' || s.status === 'pending_review') && new Date(s.scheduled_at).toDateString() !== todayStr && new Date(s.scheduled_at) < now)
       .map((s) => {
         const group = findGroup(s.group_id)
         return { ...s, groups: group ? { name: group.name } : null }
@@ -750,7 +831,7 @@ export const mockClient = {
     const groupIds = new Set(visibleGroupsFor(user).map((g) => g.id))
     let rows = store.payments.filter((p) => (user.role === 'admin' ? groupIds.has(p.group_id) : p.teacher_id === user.id))
     if (filter === 'paid') rows = rows.filter((p) => p.status === 'paid')
-    if (filter === 'unpaid') rows = rows.filter((p) => p.status === 'unpaid')
+    if (filter === 'unpaid') rows = rows.filter((p) => p.status === 'unpaid' || p.status === 'partial')
     const payments = rows.map((p) => {
       const student = findUser(p.student_id)
       const group = findGroup(p.group_id)
@@ -822,24 +903,52 @@ export const mockClient = {
     return clone({ ok: true, isCenter: true, revenueData, studentData, attendanceByDay, topDebtors })
   },
 
-  async fetchTeacherExport() {
+  async fetchTeacherExport(type = 'payments') {
     await delay(150)
-    const header = 'Student,Group,Amount,Status,Month,Year'
+    applyPreviewSubscription()
+    const exportType = type || 'payments'
+    if (exportType === 'students') {
+      const header = 'Student,Username,Linked,Groups'
+      const students = store.users.filter((u) => u.role === 'student')
+      const lines = students.map((s) => {
+        const groups = store.memberships
+          .filter((m) => m.student_id === s.id)
+          .map((m) => findGroup(m.group_id)?.name || '')
+          .filter(Boolean)
+          .join('; ')
+        return [fullName(s), s.username || '', s.telegram_id ? 'yes' : 'no', groups].join(',')
+      })
+      return encodeCsv([header, ...lines].join('\n'), `students_preview_${Date.now()}.csv`)
+    }
+    if (exportType === 'attendance') {
+      const header = 'Date,Group,Student,Present'
+      const lines = store.attendance.map((row) => {
+        const session = store.sessions.find((s) => s.id === row.session_id)
+        return [
+          session?.scheduled_at || '',
+          findGroup(session?.group_id)?.name || '',
+          fullName(findUser(row.student_id)),
+          row.present ? 'present' : 'absent',
+        ].join(',')
+      })
+      return encodeCsv([header, ...lines].join('\n'), `attendance_preview_${Date.now()}.csv`)
+    }
+    const header = 'Student,Group,Amount,PaidAmount,Status,Month,Year'
     const lines = store.payments.map((p) => [
       fullName(findUser(p.student_id)),
       findGroup(p.group_id)?.name || '',
       p.amount,
+      paymentPaidAmount(p),
       p.status,
       p.period_month,
       p.period_year,
     ].join(','))
-    const csv = [header, ...lines].join('\n')
-    const base64Csv = btoa(unescape(encodeURIComponent(csv)))
-    return { ok: true, data: base64Csv, filename: `payments_preview_${Date.now()}.csv` }
+    return encodeCsv([header, ...lines].join('\n'), `payments_preview_${Date.now()}.csv`)
   },
 
   async createGroup({ name, subject = 'English', roomId = null, teacherId = null, color = 'blue', billing_day = 1, price_per_month = 500000 }) {
     await delay()
+    assertMockWrite({ addCapacity: true })
     const user = getCurrentUser()
     const group = {
       id: nextId('grp'),
@@ -862,6 +971,7 @@ export const mockClient = {
 
   async deleteGroup(groupId) {
     await delay()
+    assertMockWrite()
     store.groups = store.groups.filter((g) => g.id !== groupId)
     store.memberships = store.memberships.filter((m) => m.group_id !== groupId)
     return { ok: true }
@@ -869,6 +979,7 @@ export const mockClient = {
 
   async updateGroup({ groupId, name, subject, telegram_group_link, color, billing_day, price_per_month, schedule_template, roomId, teacherId }) {
     await delay()
+    assertMockWrite()
     const group = findGroup(groupId)
     if (!group) throw new Error('Group not found')
     if (name !== undefined) group.name = name
@@ -896,9 +1007,11 @@ export const mockClient = {
         name: fullName(s),
         username: s?.username || null,
         amount: payment?.amount || group.price_per_month || 0,
+        paid_amount: paymentPaidAmount(payment),
         status: payment?.status || 'unpaid',
         payment_id: payment?.id || null,
         joined_at: m.joined_at,
+        linked: Boolean(s?.telegram_id),
       }
     })
     return clone({
@@ -922,6 +1035,7 @@ export const mockClient = {
 
   async createHomework({ groupId, title, dueDate, description = '' }) {
     await delay()
+    assertMockWrite()
     const hw = {
       id: nextId('hw'),
       group_id: groupId,
@@ -947,6 +1061,7 @@ export const mockClient = {
 
   async saveAttendance({ sessionId, studentId, present }) {
     await delay(60)
+    assertMockWrite()
     const existing = store.attendance.find((a) => a.session_id === sessionId && a.student_id === studentId)
     if (existing) existing.present = present
     else store.attendance.push({ session_id: sessionId, student_id: studentId, present })
@@ -955,6 +1070,7 @@ export const mockClient = {
 
   async deleteGroupHomework(homeworkId) {
     await delay()
+    assertMockWrite()
     store.homework = store.homework.filter((h) => h.id !== homeworkId)
     store.homeworkSubmissions = store.homeworkSubmissions.filter((s) => s.homework_id !== homeworkId)
     return { ok: true }
@@ -962,6 +1078,7 @@ export const mockClient = {
 
   async createStudent({ name, contact, groupIds, monthlyRate }) {
     await delay()
+    assertMockWrite()
     const parts = String(name || 'Talaba').trim().split(/\s+/)
     const student = {
       id: nextId('u-student'),
@@ -988,6 +1105,7 @@ export const mockClient = {
           teacher_id: group?.teacher_id || 'u-teacher-1',
           group_id: gid,
           amount,
+          paid_amount: 0,
           status: 'unpaid',
           method: null,
           note: '',
@@ -1012,12 +1130,14 @@ export const mockClient = {
 
   async removeStudent({ groupId, studentId }) {
     await delay()
+    assertMockWrite()
     store.memberships = store.memberships.filter((m) => !(m.group_id === groupId && m.student_id === studentId))
     return { ok: true }
   },
 
   async updateStudentRate({ groupId, studentId, amount }) {
     await delay()
+    assertMockWrite()
     const payment = store.payments.find((p) => p.group_id === groupId && p.student_id === studentId && p.status !== 'paid')
     if (payment) payment.amount = Number(amount) || 0
     return { ok: true }
@@ -1025,6 +1145,7 @@ export const mockClient = {
 
   async createSession({ groupId, scheduledAt, durationMin = 90 }) {
     await delay()
+    assertMockWrite()
     const session = {
       id: nextId('ses'),
       group_id: groupId,
@@ -1039,6 +1160,7 @@ export const mockClient = {
 
   async updateSessionStatus({ sessionId, status, notes }) {
     await delay()
+    assertMockWrite()
     const session = store.sessions.find((s) => s.id === sessionId)
     if (!session) throw new Error('Session not found')
     if (status !== undefined) session.status = status
@@ -1048,24 +1170,122 @@ export const mockClient = {
 
   async deleteSession(sessionId) {
     await delay()
+    assertMockWrite()
     store.sessions = store.sessions.filter((s) => s.id !== sessionId)
     store.attendance = store.attendance.filter((a) => a.session_id !== sessionId)
     return { ok: true }
   },
 
   async markPaymentPaid({ paymentId, method = 'cash', note = '' }) {
+    return this.recordPayment({ paymentId, method, note })
+  },
+
+  async recordPayment({ paymentId, amount, method = 'cash', note = '' }) {
     await delay()
+    assertMockWrite()
     const payment = store.payments.find((p) => p.id === paymentId)
-    if (!payment) throw new Error('Payment not found')
-    payment.status = 'paid'
-    payment.method = method
-    payment.note = note
-    payment.paid_at = new Date().toISOString()
-    return { ok: true, payment: clone(payment) }
+    if (!payment) throw mockError('Payment not found', { status: 404 })
+    if (payment.status === 'paid') {
+      return { ok: true, alreadyPaid: true, paid_amount: paymentPaidAmount(payment), status: 'paid', paid_at: payment.paid_at || null, payment: clone(payment) }
+    }
+    const invoiceAmount = Math.max(Number(payment.amount) || 0, 0)
+    const currentPaid = paymentPaidAmount(payment)
+    const remaining = Math.max(invoiceAmount - currentPaid, 0)
+    const increment = amount === undefined || amount === null || amount === ''
+      ? remaining
+      : Math.round(Number(amount))
+    if (!Number.isFinite(increment) || increment <= 0) {
+      throw mockError('amount must be > 0', { status: 400 })
+    }
+    if (increment > remaining) {
+      throw mockError('amount exceeds remaining balance', { status: 400, code: 'PAYMENT_AMOUNT_EXCEEDS_BALANCE' })
+    }
+    const nextPaid = currentPaid + increment
+    payment.paid_amount = nextPaid
+    payment.status = nextPaid >= invoiceAmount ? 'paid' : 'partial'
+    payment.method = method || payment.method || 'cash'
+    payment.note = note !== undefined && note !== null ? note : (payment.note || '')
+    payment.paid_at = payment.status === 'paid' ? new Date().toISOString() : (payment.paid_at || null)
+    payment.voided_at = null
+    payment.void_reason = null
+    return {
+      ok: true,
+      alreadyPaid: false,
+      status: payment.status,
+      paid_amount: payment.paid_amount,
+      paid_at: payment.paid_at,
+      payment: clone(payment),
+    }
+  },
+
+  async voidPayment({ paymentId, reason }) {
+    await delay()
+    assertMockWrite()
+    const trimmed = typeof reason === 'string' ? reason.trim() : ''
+    if (trimmed.length < 3) {
+      throw mockError('reason is required to void a payment', { status: 400, code: 'VOID_REASON_REQUIRED' })
+    }
+    const payment = store.payments.find((p) => p.id === paymentId)
+    if (!payment) throw mockError('Payment not found', { status: 404 })
+    if (payment.status === 'unpaid' && paymentPaidAmount(payment) <= 0) {
+      throw mockError('Payment has no recorded amount to void', { status: 409, code: 'PAYMENT_NOT_VOIDABLE' })
+    }
+    payment.status = 'unpaid'
+    payment.paid_amount = 0
+    payment.paid_at = null
+    payment.voided_at = new Date().toISOString()
+    payment.void_reason = trimmed.slice(0, 500)
+    return { ok: true, payment: clone(payment), status: 'unpaid', paid_amount: 0 }
+  },
+
+  async unlinkStudent({ studentId }) {
+    await delay()
+    assertMockWrite()
+    const student = findUser(studentId)
+    if (!student || student.role !== 'student') throw mockError('Student not found', { status: 404 })
+    if (student.linked_other_center) {
+      throw mockError('Cannot unlink student account that is also enrolled in another center', {
+        status: 409,
+        code: 'STUDENT_LINKED_OTHER_CENTER',
+      })
+    }
+    student.telegram_id = null
+    student.username = null
+    student.photo_url = null
+    const claimToken = `claim_unlink_${Date.now().toString(36)}`
+    const claimExpiresAt = atDay(14, 23, 59)
+    return {
+      ok: true,
+      unlinked: true,
+      student: { id: student.id, telegram_id: null, name: fullName(student) },
+      claimToken,
+      claimExpiresAt,
+      claimLink: `https://t.me/tutorspace_app_bot?start=claim_${claimToken}`,
+    }
+  },
+
+  async checkStudentClaimConflict({ studentId, telegramId }) {
+    await delay()
+    const student = findUser(studentId)
+    if (!student || student.role !== 'student') throw mockError('Student not found', { status: 404 })
+    const reasons = []
+    if (student.deactivated_at) reasons.push('deactivated')
+    if (student.telegram_id != null) reasons.push('already_linked')
+    if (telegramId) {
+      const existing = store.users.find((u) => Number(u.telegram_id) === Number(telegramId) && u.id !== student.id)
+      if (existing) reasons.push('telegram_taken')
+    }
+    return {
+      ok: true,
+      conflict: reasons.length > 0,
+      reasons,
+      student: { id: student.id, linked: student.telegram_id != null },
+    }
   },
 
   async createPayment({ studentId, groupId, teacherId, amount, month, year }) {
     await delay()
+    assertMockWrite()
     const now = new Date()
     const payment = {
       id: nextId('pay'),
@@ -1073,6 +1293,7 @@ export const mockClient = {
       group_id: groupId,
       teacher_id: teacherId || 'u-teacher-1',
       amount: Number(amount) || 0,
+      paid_amount: 0,
       status: 'unpaid',
       method: null,
       note: '',
@@ -1240,6 +1461,11 @@ export const mockClient = {
 
   async markHomeworkDone({ submissionId, done }) {
     await delay(60)
+    const user = getCurrentUser()
+    if (user.role === 'parent') {
+      throw mockError('Parents can only view homework', { status: 403, code: 'PARENT_HOMEWORK_READ_ONLY' })
+    }
+    assertMockWrite()
     const sub = store.homeworkSubmissions.find((s) => s.id === submissionId)
     if (sub) {
       sub.status = done ? 'done' : 'pending'
@@ -1310,17 +1536,20 @@ export const mockClient = {
 
   async remindDebtors() {
     await delay(150)
+    assertMockWrite()
     const unpaid = store.payments.filter((p) => p.status === 'unpaid')
     return { ok: true, sentCount: unpaid.length, failedCount: 0, failedStudents: [] }
   },
 
   async remindStudent() {
     await delay(120)
+    assertMockWrite()
     return { ok: true, sent: true, text: 'To\'lov eslatmasi (preview mode)' }
   },
 
   async fetchAdminDashboard(month, year) {
     await delay()
+    applyPreviewSubscription()
     const now = new Date()
     const targetMonth = Number(month) || now.getMonth() + 1
     const targetYear = Number(year) || now.getFullYear()
@@ -1378,6 +1607,7 @@ export const mockClient = {
 
   async updateAdminTeacher({ teacherId, salary_type, salary_rate }) {
     await delay()
+    assertMockWrite()
     const teacher = findUser(teacherId)
     if (!teacher) throw new Error('Teacher not found')
     if (salary_type !== undefined) teacher.salary_type = salary_type
@@ -1387,6 +1617,7 @@ export const mockClient = {
 
   async createAdminTeacherInvite() {
     await delay()
+    assertMockWrite({ addCapacity: true })
     const token = `tinv_mock_${Date.now().toString(36)}`
     return {
       ok: true,
@@ -1412,6 +1643,7 @@ export const mockClient = {
 
   async createAdminRoom({ name, capacity = 15, color = 'blue' }) {
     await delay()
+    assertMockWrite()
     const room = { id: nextId('room'), center_id: CENTER_ID, name, capacity, color, created_at: new Date().toISOString() }
     store.rooms.push(room)
     return clone({ ok: true, room })
@@ -1419,6 +1651,7 @@ export const mockClient = {
 
   async deleteAdminRoom(roomId) {
     await delay()
+    assertMockWrite()
     store.rooms = store.rooms.filter((r) => r.id !== roomId)
     store.groups.forEach((g) => {
       if (g.room_id === roomId) g.room_id = null
@@ -1457,6 +1690,7 @@ export const mockClient = {
 
   async markAdminSalaryPaid({ teacherId, month, year }) {
     await delay()
+    assertMockWrite()
     const teacher = findUser(teacherId)
     if (!teacher) throw new Error('Teacher not found')
     const calc = computeSalary(teacher, Number(month), Number(year))
@@ -1486,11 +1720,23 @@ export const mockClient = {
 
   async fetchTeacherSalary(month, year) {
     await delay()
+    applyPreviewSubscription()
     const user = getCurrentUser()
     const now = new Date()
     const targetMonth = Number(month) || now.getMonth() + 1
     const targetYear = Number(year) || now.getFullYear()
     const calc = computeSalary(user, targetMonth, targetYear)
+    const groupIds = new Set(store.groups.filter((g) => g.teacher_id === user.id).map((g) => g.id))
+    const unpaidInvoiceCount = store.payments.filter(
+      (p) => groupIds.has(p.group_id) && p.period_month === targetMonth && p.period_year === targetYear && (p.status === 'unpaid' || p.status === 'partial'),
+    ).length
+    const pendingRevenue = store.payments
+      .filter((p) => groupIds.has(p.group_id) && p.period_month === targetMonth && p.period_year === targetYear && (p.status === 'unpaid' || p.status === 'partial'))
+      .reduce((sum, p) => sum + Math.max((Number(p.amount) || 0) - paymentPaidAmount(p), 0), 0)
+    const earnedNow = calc.calculatedAmount
+    const pendingPotential = calc.salaryType === 'percent'
+      ? Math.round((pendingRevenue * calc.salaryRate) / 100)
+      : 0
     const payout = store.salaryPayouts.find(
       (p) => p.teacher_id === user.id && p.period_month === targetMonth && p.period_year === targetYear,
     )
@@ -1503,6 +1749,9 @@ export const mockClient = {
       lessonsCount: calc.lessonsCount,
       totalRevenue: calc.totalRevenue,
       calculatedAmount: calc.calculatedAmount,
+      earnedNow,
+      pendingPotential,
+      unpaidInvoiceCount,
       status: payout?.status || 'pending',
       paid_at: payout?.paid_at || null,
       groups: calc.groups,
@@ -1511,16 +1760,22 @@ export const mockClient = {
 
   async fetchBillingStatus() {
     await delay()
+    applyPreviewSubscription()
     const user = getCurrentUser()
+    const canManage = user.role === 'admin' || store.center.owner_id === user.id
     return clone({
       ok: true,
       center: store.center,
-      canManage: user.role === 'admin' || store.center.owner_id === user.id,
+      canManage,
       subscription: { ...store.subscription, usage: getUsage() },
       plans: store.plans,
-      transactions: store.transactions,
-      cardNumber: '8600 0000 0000 0000',
-      cardHolder: 'DEMO PREVIEW ONLY',
+      ...(canManage
+        ? {
+            transactions: store.transactions,
+            cardNumber: '8600 0000 0000 0000',
+            cardHolder: 'DEMO PREVIEW ONLY',
+          }
+        : {}),
       botUsername: 'tutorspace_app_bot',
     })
   },

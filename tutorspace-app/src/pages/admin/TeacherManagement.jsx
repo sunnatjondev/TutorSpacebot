@@ -6,11 +6,7 @@ import {
   Copy,
   Check,
   CheckCircle2,
-  Calendar,
-  Layers,
-  Users,
   Settings2,
-  Share2,
 } from 'lucide-react'
 import { BottomNav } from '../../components/layout/BottomNav'
 import { Modal } from '../../components/ui/Modal'
@@ -19,6 +15,8 @@ import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
+import { getZonedMonthLabel, getZonedNowParts } from '../../utils/timezone'
+import { subscriptionErrorMessage } from '../../utils/subscriptionErrors'
 import {
   useAdminTeachers,
   useAdminUpdateTeacher,
@@ -27,31 +25,40 @@ import {
   useAdminMarkSalaryPaid,
 } from '../../hooks/api/useAdmin'
 
+function parseSalaryRate(salaryType, raw) {
+  const value = Number(raw)
+  if (!Number.isFinite(value)) return null
+  if (salaryType === 'percent') {
+    if (value < 1 || value > 100) return null
+    return value
+  }
+  if (value <= 0) return null
+  return value
+}
+
 export default function TeacherManagement() {
-  const { user, haptic, tg } = useTelegram()
-  const { lang } = useI18n()
+  const { user, haptic, showAlert } = useTelegram()
+  const { t, lang } = useI18n()
 
-  const [activeTab, setActiveTab] = useState('teachers') // 'teachers' | 'payroll'
-  const now = new Date()
-  const [selectedMonth, setSelectedMonth] = useState(now.getMonth() + 1)
-  const [selectedYear, setSelectedYear] = useState(now.getFullYear())
+  const [activeTab, setActiveTab] = useState('teachers')
+  const now = getZonedNowParts()
+  const currentYear = now.year
+  const yearOptions = [currentYear - 1, currentYear, currentYear + 1]
+  const [selectedMonth, setSelectedMonth] = useState(now.month)
+  const [selectedYear, setSelectedYear] = useState(currentYear)
 
-  // Queries
   const { data: teachersData, isLoading: loadingTeachers, isError: teachersError, error: teachersErr, refetch: refetchTeachers, isFetching: fetchingTeachers } = useAdminTeachers(user?.id)
   const { data: payrollData, isLoading: loadingPayroll, isError: payrollError, error: payrollErr, refetch: refetchPayroll, isFetching: fetchingPayroll } = useAdminPayroll(user?.id, selectedMonth, selectedYear)
 
-  // Mutations
   const updateTeacherMutation = useAdminUpdateTeacher()
   const inviteMutation = useAdminTeacherInvite()
   const markPaidMutation = useAdminMarkSalaryPaid()
 
-  // Modals state
   const [editingTeacher, setEditingTeacher] = useState(null)
   const [inviteModalOpen, setInviteModalOpen] = useState(false)
   const [createdInviteLink, setCreatedInviteLink] = useState(null)
   const [copied, setCopied] = useState(false)
 
-  // Form states
   const [salaryType, setSalaryType] = useState('fixed')
   const [salaryRate, setSalaryRate] = useState('50000')
 
@@ -59,22 +66,27 @@ export default function TeacherManagement() {
   const payroll = payrollData?.payroll || []
 
   const handleCreateInvite = async () => {
+    const parsedRate = parseSalaryRate(salaryType, salaryRate)
+    if (parsedRate == null) {
+      await showAlert(t('admin.invalidRate'))
+      return
+    }
     haptic?.medium()
     try {
       const res = await inviteMutation.mutateAsync({
         salary_type: salaryType,
-        salary_rate: Number(salaryRate),
+        salary_rate: parsedRate,
       })
       setCreatedInviteLink(res.inviteLink)
       haptic?.success?.()
     } catch (err) {
       haptic?.error?.()
-      if (err?.message === 'subscription_expired') {
-        alert(lang === 'ru' ? 'Срок подписки истёк! Продлите подписку в разделе Настройки → Подписка.' : "Obuna muddati tugagan! Sozlamalar → Obuna bo'limida yangilang.")
-      } else if (err?.message === 'plan_limit_reached') {
-        alert(lang === 'ru' ? 'Достигнут лимит учителей вашего тарифа! Обновите подписку.' : "Tarifingizdagi o'qituvchilar limitiga yetdingiz! Obunani yangilang.")
+      if (err?.message === 'plan_limit_reached') {
+        await showAlert(t('admin.planLimit'))
+      } else if (err?.status === 402 || err?.code) {
+        await showAlert(subscriptionErrorMessage(err, t))
       } else {
-        alert(err?.message || (lang === 'ru' ? 'Ошибка при создании приглашения' : 'Taklif yaratishda xatolik yuz berdi'))
+        await showAlert(err?.message || t('admin.inviteError'))
       }
     }
   }
@@ -89,18 +101,23 @@ export default function TeacherManagement() {
 
   const handleSaveTeacherRate = async () => {
     if (!editingTeacher) return
+    const parsedRate = parseSalaryRate(salaryType, salaryRate)
+    if (parsedRate == null) {
+      await showAlert(t('admin.invalidRate'))
+      return
+    }
     haptic?.medium()
     try {
       await updateTeacherMutation.mutateAsync({
         teacherId: editingTeacher.id,
         salary_type: salaryType,
-        salary_rate: Number(salaryRate),
+        salary_rate: parsedRate,
       })
       haptic?.success?.()
       setEditingTeacher(null)
     } catch {
       haptic?.error?.()
-      alert(lang === 'ru' ? 'Ошибка сохранения' : 'Saqlashda xatolik yuz berdi')
+      await showAlert(t('admin.saveError'))
     }
   }
 
@@ -111,18 +128,16 @@ export default function TeacherManagement() {
         teacherId: item.teacherId,
         month: selectedMonth,
         year: selectedYear,
-        amount: item.calculatedAmount,
       })
       haptic?.success?.()
     } catch {
       haptic?.error?.()
-      alert(lang === 'ru' ? 'Ошибка при проведении выплаты' : 'To\'lovni tasdiqlashda xatolik yuz berdi')
+      await showAlert(t('admin.payoutError'))
     }
   }
 
   return (
     <div className="min-h-screen bg-surface-lowest pb-28 text-on-surface">
-      {/* Top Header */}
       <header className="sticky top-0 z-20 border-b border-outline-variant/30 bg-surface/80 px-5 py-4 backdrop-blur-md">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -130,12 +145,8 @@ export default function TeacherManagement() {
               <GraduationCap size={24} />
             </div>
             <div>
-              <h1 className="text-lg font-bold text-on-surface">
-                {lang === 'ru' ? 'Преподаватели и Зарплаты' : 'O\'qituvchilar va Maoshlar'}
-              </h1>
-              <p className="text-xs text-on-surface-variant">
-                {lang === 'ru' ? 'Штат центра и расчет выплат' : 'Markaz jamoasi va oylik hisob-kitob'}
-              </p>
+              <h1 className="text-lg font-bold text-on-surface">{t('admin.teachersTitle')}</h1>
+              <p className="text-xs text-on-surface-variant">{t('admin.teachersSubtitle')}</p>
             </div>
           </div>
           <button
@@ -149,11 +160,10 @@ export default function TeacherManagement() {
             className="flex items-center gap-1.5 rounded-full bg-brand px-3.5 py-2 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
           >
             <Plus size={16} />
-            <span>{lang === 'ru' ? 'Пригласить' : 'Taklif qilish'}</span>
+            <span>{t('admin.invite')}</span>
           </button>
         </div>
 
-        {/* Tab switcher */}
         <div className="mt-4 flex rounded-2xl bg-surface-container p-1">
           <button
             onClick={() => {
@@ -166,7 +176,7 @@ export default function TeacherManagement() {
                 : 'text-on-surface-variant hover:text-on-surface'
             }`}
           >
-            {lang === 'ru' ? 'Преподаватели' : 'O\'qituvchilar'} ({teachers.length})
+            {t('admin.teachersTab')} ({teachers.length})
           </button>
           <button
             onClick={() => {
@@ -179,31 +189,24 @@ export default function TeacherManagement() {
                 : 'text-on-surface-variant hover:text-on-surface'
             }`}
           >
-            {lang === 'ru' ? 'Ведомость зарплат' : 'Oylik hisob-kitob'}
+            {t('admin.payrollTab')}
           </button>
         </div>
       </header>
 
       <main className="space-y-4 px-5 pt-4">
         {activeTab === 'teachers' ? (
-          /* TAB 1: TEACHERS LIST */
           teachersError && !teachersData ? (
             <QueryErrorState error={teachersErr} onRetry={refetchTeachers} retrying={fetchingTeachers} />
           ) : loadingTeachers ? (
             <div className="py-12 text-center text-on-surface-variant text-sm animate-pulse">
-              {lang === 'ru' ? 'Загрузка списка учителей...' : 'O\'qituvchilar ro\'yxati yuklanmoqda...'}
+              {t('admin.loadingTeachers')}
             </div>
           ) : teachers.length === 0 ? (
             <div className="rounded-3xl border border-dashed border-outline-variant/60 p-8 text-center text-on-surface-variant">
               <GraduationCap size={36} className="mx-auto mb-3 opacity-40 text-brand" />
-              <p className="text-sm font-bold text-on-surface">
-                {lang === 'ru' ? 'В центре пока нет учителей' : 'Markazda hali o\'qituvchilar yo\'q'}
-              </p>
-              <p className="mt-1 text-xs text-on-surface-variant">
-                {lang === 'ru'
-                  ? 'Нажмите «Пригласить», чтобы сгенерировать ссылку для нового преподавателя.'
-                  : 'Yangi o\'qituvchini jamoaga qo\'shish uchun "Taklif qilish" tugmasini bosing.'}
-              </p>
+              <p className="text-sm font-bold text-on-surface">{t('admin.noTeachers')}</p>
+              <p className="mt-1 text-xs text-on-surface-variant">{t('admin.noTeachersHint')}</p>
             </div>
           ) : (
             <div className="space-y-3">
@@ -235,22 +238,21 @@ export default function TeacherManagement() {
                     </button>
                   </div>
 
-                  {/* Teacher stats */}
                   <div className="mt-3.5 grid grid-cols-3 gap-2 rounded-2xl bg-surface-container-lowest p-2.5 text-center text-xs">
                     <div>
-                      <p className="text-[10px] text-on-surface-variant">{lang === 'ru' ? 'Группы' : 'Guruhlar'}</p>
+                      <p className="text-[10px] text-on-surface-variant">{t('admin.groups')}</p>
                       <p className="mt-0.5 font-bold text-on-surface">{teacher.groupsCount}</p>
                     </div>
                     <div>
-                      <p className="text-[10px] text-on-surface-variant">{lang === 'ru' ? 'Ученики' : 'O\'quvchilar'}</p>
+                      <p className="text-[10px] text-on-surface-variant">{t('admin.students')}</p>
                       <p className="mt-0.5 font-bold text-on-surface">{teacher.studentsCount}</p>
                     </div>
                     <div>
-                      <p className="text-[10px] text-on-surface-variant">{lang === 'ru' ? 'Ставка' : 'Stavka'}</p>
+                      <p className="text-[10px] text-on-surface-variant">{t('admin.rate')}</p>
                       <p className="mt-0.5 font-bold text-brand">
                         {teacher.salary_type === 'percent'
                           ? `${teacher.salary_rate}%`
-                          : formatUZS(teacher.salary_rate)}
+                          : formatUZS(teacher.salary_rate, false, lang)}
                       </p>
                     </div>
                   </div>
@@ -259,13 +261,9 @@ export default function TeacherManagement() {
             </div>
           )
         ) : (
-          /* TAB 2: PAYROLL CALCULATION */
           <div className="space-y-4">
-            {/* Period Selector */}
             <div className="flex items-center justify-between rounded-2xl border border-outline-variant/30 bg-surface-container-low px-4 py-3">
-              <span className="text-xs font-semibold text-on-surface-variant">
-                {lang === 'ru' ? 'Расчетный месяц:' : 'Hisob-kitob oyi:'}
-              </span>
+              <span className="text-xs font-semibold text-on-surface-variant">{t('admin.payrollMonth')}</span>
               <div className="flex gap-2">
                 <select
                   value={selectedMonth}
@@ -274,7 +272,7 @@ export default function TeacherManagement() {
                 >
                   {[...Array(12)].map((_, i) => (
                     <option key={i + 1} value={i + 1}>
-                      {new Date(2026, i, 1).toLocaleString(lang === 'ru' ? 'ru' : 'uz', { month: 'long' })}
+                      {getZonedMonthLabel(i + 1, lang, 'long')}
                     </option>
                   ))}
                 </select>
@@ -283,8 +281,9 @@ export default function TeacherManagement() {
                   onChange={(e) => setSelectedYear(Number(e.target.value))}
                   className="rounded-lg border border-outline-variant/60 bg-surface px-2.5 py-1 text-xs font-bold text-on-surface"
                 >
-                  <option value={2026}>2026</option>
-                  <option value={2027}>2027</option>
+                  {yearOptions.map((year) => (
+                    <option key={year} value={year}>{year}</option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -293,14 +292,12 @@ export default function TeacherManagement() {
               <QueryErrorState error={payrollErr} onRetry={refetchPayroll} retrying={fetchingPayroll} />
             ) : loadingPayroll ? (
               <div className="py-12 text-center text-on-surface-variant text-sm animate-pulse">
-                {lang === 'ru' ? 'Расчет зарплат...' : 'Maoshlar hisoblanmoqda...'}
+                {t('admin.loadingPayroll')}
               </div>
             ) : payroll.length === 0 ? (
               <div className="rounded-3xl border border-dashed border-outline-variant/60 p-8 text-center text-on-surface-variant">
                 <Coins size={36} className="mx-auto mb-3 opacity-40 text-brand" />
-                <p className="text-xs">
-                  {lang === 'ru' ? 'Нет данных для начисления за выбранный период' : 'Tanlangan oy uchun hisob-kitob ma\'lumoti yo\'q'}
-                </p>
+                <p className="text-xs">{t('admin.noPayroll')}</p>
               </div>
             ) : (
               <div className="space-y-3">
@@ -317,8 +314,8 @@ export default function TeacherManagement() {
                           <h2 className="text-sm font-bold text-on-surface">{item.name}</h2>
                           <p className="text-xs text-on-surface-variant">
                             {item.salary_type === 'percent'
-                              ? `${item.salary_rate}% tushumdan (Jami: ${formatUZS(item.totalRevenue)})`
-                              : `${formatUZS(item.salary_rate)} / dars (${item.lessonsCount} ta o'tilgan dars)`}
+                              ? t('admin.percentRate', { rate: item.salary_rate, total: formatUZS(item.totalRevenue, false, lang) })
+                              : t('admin.fixedRate', { rate: formatUZS(item.salary_rate, false, lang), count: item.lessonsCount })}
                           </p>
                         </div>
                         <span
@@ -328,19 +325,15 @@ export default function TeacherManagement() {
                               : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
                           }`}
                         >
-                          {isPaid
-                            ? (lang === 'ru' ? 'Выплачено' : 'To\'langan')
-                            : (lang === 'ru' ? 'К выплате' : 'To\'lanishi kerak')}
+                          {isPaid ? t('admin.paid') : t('admin.due')}
                         </span>
                       </div>
 
                       <div className="mt-4 flex items-center justify-between border-t border-outline-variant/30 pt-3">
                         <div>
-                          <p className="text-[11px] text-on-surface-variant">
-                            {lang === 'ru' ? 'Сумма к начислению:' : 'Hisoblangan maosh:'}
-                          </p>
+                          <p className="text-[11px] text-on-surface-variant">{t('admin.calculated')}</p>
                           <p className="text-base font-extrabold text-on-surface">
-                            {formatUZS(item.calculatedAmount)}
+                            {formatUZS(item.calculatedAmount, false, lang)}
                           </p>
                         </div>
 
@@ -350,7 +343,7 @@ export default function TeacherManagement() {
                             className="flex items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
                           >
                             <CheckCircle2 size={16} />
-                            <span>{lang === 'ru' ? 'Отметить выплату' : 'To\'landi deb belgilash'}</span>
+                            <span>{t('admin.markPaid')}</span>
                           </button>
                         )}
                       </div>
@@ -363,17 +356,14 @@ export default function TeacherManagement() {
         )}
       </main>
 
-      {/* Invite Teacher Modal */}
       <Modal
         isOpen={inviteModalOpen}
         onClose={() => setInviteModalOpen(false)}
-        title={lang === 'ru' ? 'Пригласить преподавателя' : 'O\'qituvchini jamoaga taklif qilish'}
+        title={t('admin.inviteTitle')}
       >
         <div className="space-y-4">
           <div>
-            <label className="mb-1.5 block text-xs font-bold text-on-surface-variant">
-              {lang === 'ru' ? 'Тип оплаты труда' : 'Haq to\'lash turi'}
-            </label>
+            <label className="mb-1.5 block text-xs font-bold text-on-surface-variant">{t('admin.payType')}</label>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -384,7 +374,7 @@ export default function TeacherManagement() {
                     : 'border-outline-variant/60 text-on-surface-variant'
                 }`}
               >
-                {lang === 'ru' ? 'Фикс за урок' : 'Darsbay (soatiga)'}
+                {t('admin.fixedPerLesson')}
               </button>
               <button
                 type="button"
@@ -395,31 +385,27 @@ export default function TeacherManagement() {
                     : 'border-outline-variant/60 text-on-surface-variant'
                 }`}
               >
-                {lang === 'ru' ? '% от оплат группы' : '% tushumdan'}
+                {t('admin.percentOfPayments')}
               </button>
             </div>
           </div>
 
           <div>
             <label className="mb-1.5 block text-xs font-bold text-on-surface-variant">
-              {salaryType === 'fixed'
-                ? (lang === 'ru' ? 'Ставка за один проведенный урок (в сумах)' : 'Bitta dars uchun stavka (so\'mda)')
-                : (lang === 'ru' ? 'Процент от собранных платежей (1 - 100%)' : 'Yig\'ilgan to\'lovlardan foiz (1 - 100%)')}
+              {salaryType === 'fixed' ? t('admin.fixedRateLabel') : t('admin.percentRateLabel')}
             </label>
             <input
               type="number"
               className="m3-input"
               value={salaryRate}
               onChange={(e) => setSalaryRate(e.target.value)}
-              placeholder={salaryType === 'fixed' ? 'Masalan: 50000' : 'Masalan: 40'}
+              placeholder={salaryType === 'fixed' ? '50000' : '40'}
             />
           </div>
 
           {createdInviteLink ? (
             <div className="rounded-2xl border border-brand/30 bg-brand/5 p-4 text-center space-y-3">
-              <p className="text-xs font-bold text-brand">
-                {lang === 'ru' ? '✅ Ссылка-приглашение создана!' : '✅ Taklif havolasi tayyor!'}
-              </p>
+              <p className="text-xs font-bold text-brand">{t('admin.inviteReady')}</p>
               <div className="break-all rounded-xl bg-surface p-2 text-xs font-mono text-on-surface-variant border border-outline-variant/40">
                 {createdInviteLink}
               </div>
@@ -428,7 +414,7 @@ export default function TeacherManagement() {
                 className="w-full flex items-center justify-center gap-2 rounded-xl bg-brand py-3 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
               >
                 {copied ? <Check size={16} /> : <Copy size={16} />}
-                <span>{copied ? (lang === 'ru' ? 'Скопировано!' : 'Nusxalandi!') : (lang === 'ru' ? 'Скопировать ссылку' : 'Havolani nusxalash')}</span>
+                <span>{copied ? t('common.copied') : t('admin.copyLink')}</span>
               </button>
             </div>
           ) : (
@@ -436,23 +422,20 @@ export default function TeacherManagement() {
               onClick={handleCreateInvite}
               className="w-full rounded-2xl bg-brand py-3.5 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
             >
-              {lang === 'ru' ? 'Сгенерировать ссылку' : 'Taklif havolasini yaratish'}
+              {t('admin.generateLink')}
             </button>
           )}
         </div>
       </Modal>
 
-      {/* Edit Teacher Rate Modal */}
       <Modal
         isOpen={!!editingTeacher}
         onClose={() => setEditingTeacher(null)}
-        title={`${lang === 'ru' ? 'Настройки ставки:' : 'Stavka sozlamalari:'} ${editingTeacher?.name || ''}`}
+        title={t('admin.editRateTitle', { name: editingTeacher?.name || '' })}
       >
         <div className="space-y-4">
           <div>
-            <label className="mb-1.5 block text-xs font-bold text-on-surface-variant">
-              {lang === 'ru' ? 'Тип начисления' : 'Hisoblash turi'}
-            </label>
+            <label className="mb-1.5 block text-xs font-bold text-on-surface-variant">{t('admin.calcType')}</label>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -463,7 +446,7 @@ export default function TeacherManagement() {
                     : 'border-outline-variant/60 text-on-surface-variant'
                 }`}
               >
-                {lang === 'ru' ? 'Фикс за урок' : 'Darsbay (soatiga)'}
+                {t('admin.fixedPerLesson')}
               </button>
               <button
                 type="button"
@@ -474,16 +457,14 @@ export default function TeacherManagement() {
                     : 'border-outline-variant/60 text-on-surface-variant'
                 }`}
               >
-                {lang === 'ru' ? '% от оплат' : '% tushumdan'}
+                {t('admin.percentOfGroup')}
               </button>
             </div>
           </div>
 
           <div>
             <label className="mb-1.5 block text-xs font-bold text-on-surface-variant">
-              {salaryType === 'fixed'
-                ? (lang === 'ru' ? 'Ставка за урок (UZS)' : 'Bitta dars uchun stavka (so\'mda)')
-                : (lang === 'ru' ? 'Процент от группы (%)' : 'Guruhdan foiz (%)')}
+              {salaryType === 'fixed' ? t('admin.fixedRateLabel') : t('admin.percentRateLabel')}
             </label>
             <input
               type="number"
@@ -497,7 +478,7 @@ export default function TeacherManagement() {
             onClick={handleSaveTeacherRate}
             className="w-full rounded-2xl bg-brand py-3.5 text-xs font-bold text-on-brand shadow-sm active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
           >
-            {lang === 'ru' ? 'Сохранить изменения' : 'O\'zgarishlarni saqlash'}
+            {t('admin.saveChanges')}
           </button>
         </div>
       </Modal>
