@@ -1,5 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
 import { syncTelegramThemeColors } from './telegramTheme.js'
+import {
+  getRawTelegramWebApp,
+  getTelegramUser,
+  getThemeParams,
+  hideTelegramBackButton,
+  hideTelegramMainButton,
+  initTelegramSdkOnce,
+  isRealTelegram,
+  isTelegramReadyImmediate,
+  openExternalLink,
+  openTelegramUrl,
+  showTelegramAlert,
+  showTelegramBackButton,
+  showTelegramConfirm,
+  showTelegramMainButton,
+  showTelegramPopup,
+  subscribePreviewRole,
+  telegramHaptic,
+} from '../lib/telegram/bridge.js'
 
 function getGreeting() {
   const hour = new Date().getHours()
@@ -54,138 +73,34 @@ function syncBackButton(tg) {
 }
 
 export function useTelegram() {
-  const tg = window?.Telegram?.WebApp
-  const [user, setUser] = useState(() => tg?.initDataUnsafe?.user || null)
-  const [ready, setReady] = useState(() => !!tg)
+  const tg = getRawTelegramWebApp()
+  const [user, setUser] = useState(() => getTelegramUser())
+  const [ready, setReady] = useState(() => isTelegramReadyImmediate())
 
   useEffect(() => {
     let cancelled = false
-
-    if (tg) {
-      const updateViewportInsets = () => {
-        const inset = tg.contentSafeAreaInset || tg.safeAreaInset || {}
-        document.documentElement.style.setProperty('--tg-content-safe-area-top', `${inset.top || 0}px`)
-        document.documentElement.style.setProperty('--tg-safe-area-bottom', `${inset.bottom || 0}px`)
+    const cleanupSdk = initTelegramSdkOnce(syncTelegramThemeColors)
+    const unsubscribePreview = subscribePreviewRole(() => {
+      if (!cancelled) {
+        setUser(getTelegramUser())
       }
-
-      tg.ready()
-      tg.expand()
-      tg.disableVerticalSwipes?.()
-      const storedTheme = (() => {
-        try {
-          const val = localStorage.getItem('tutorspace-theme')
-          return val === 'light' || val === 'dark' ? val : null
-        } catch {
-          return null
-        }
-      })()
-      const activeTheme = document.documentElement.classList.contains('light')
-        ? 'light'
-        : document.documentElement.classList.contains('dark')
-          ? 'dark'
-          : (storedTheme || (tg.colorScheme === 'light' ? 'light' : 'dark'))
-      syncTelegramThemeColors(activeTheme, tg)
-      updateViewportInsets()
-      tg.onEvent?.('contentSafeAreaChanged', updateViewportInsets)
-      tg.onEvent?.('safeAreaChanged', updateViewportInsets)
-      tg.enableClosingConfirmation?.()
-      const tgUser = tg.initDataUnsafe?.user
-      window.requestAnimationFrame(() => {
-        if (cancelled) return
-        if (tgUser) setUser(tgUser)
-        setReady(true)
-      })
-      return () => {
-        cancelled = true
-        tg.offEvent?.('contentSafeAreaChanged', updateViewportInsets)
-        tg.offEvent?.('safeAreaChanged', updateViewportInsets)
-      }
-    }
-
-    window.requestAnimationFrame(() => {
-      if (!cancelled) setReady(true)
     })
 
-    return () => { cancelled = true }
+    const resolvedUser = getTelegramUser()
+    window.requestAnimationFrame(() => {
+      if (cancelled) return
+      if (resolvedUser) setUser(resolvedUser)
+      setReady(true)
+    })
+
+    return () => {
+      cancelled = true
+      cleanupSdk()
+      unsubscribePreview()
+    }
   }, [tg])
 
   const displayName = user?.first_name || 'User'
-
-  const showBackButton = (callback) => {
-    if (tg?.BackButton) {
-      tg.BackButton.show()
-      tg.BackButton.onClick(callback)
-    }
-  }
-
-  const hideBackButton = () => {
-    if (tg?.BackButton) {
-      tg.BackButton.hide()
-      tg.BackButton.offClick()
-    }
-  }
-
-  const showMainButton = (text, callback) => {
-    if (tg?.MainButton) {
-      tg.MainButton.setText(text)
-      tg.MainButton.show()
-      tg.MainButton.onClick(callback)
-    }
-  }
-
-  const hideMainButton = () => {
-    if (tg?.MainButton) {
-      tg.MainButton.hide()
-      tg.MainButton.offClick()
-    }
-  }
-
-  const haptic = {
-    light: () => tg?.HapticFeedback?.impactOccurred('light'),
-    medium: () => tg?.HapticFeedback?.impactOccurred('medium'),
-    heavy: () => tg?.HapticFeedback?.impactOccurred('heavy'),
-    success: () => tg?.HapticFeedback?.notificationOccurred('success'),
-    error: () => tg?.HapticFeedback?.notificationOccurred('error'),
-    warning: () => tg?.HapticFeedback?.notificationOccurred('warning'),
-    selection: () => tg?.HapticFeedback?.selectionChanged(),
-  }
-
-  const openLink = (url) => {
-    if (tg) {
-      tg.openLink(url)
-    } else if (url) {
-      window.open(url, '_blank')
-    }
-  }
-
-  const openTelegramLink = (url) => {
-    if (tg) {
-      tg.openTelegramLink(url)
-    } else if (url) {
-      window.open(url, '_blank')
-    }
-  }
-
-  const showConfirm = (message) => {
-    return new Promise((resolve) => {
-      if (tg?.showConfirm) {
-        tg.showConfirm(message, (confirmed) => resolve(confirmed))
-      } else {
-        resolve(window.confirm(message))
-      }
-    })
-  }
-
-  const showAlert = (message) => {
-    return new Promise((resolve) => {
-      if (tg?.showAlert) {
-        tg.showAlert(message, () => resolve())
-      } else {
-        window.alert(message)
-        resolve()
-      }
-    })
-  }
 
   return {
     tg,
@@ -194,22 +109,23 @@ export function useTelegram() {
     displayName,
     greeting: getGreeting(),
     greetingRu: getGreetingRu(),
-    isInTelegram: !!tg,
-    showBackButton,
-    hideBackButton,
-    showMainButton,
-    hideMainButton,
-    haptic,
-    openLink,
-    openTelegramLink,
-    showConfirm,
-    showAlert,
-    themeParams: tg?.themeParams || {},
+    isInTelegram: isRealTelegram(),
+    showBackButton: showTelegramBackButton,
+    hideBackButton: hideTelegramBackButton,
+    showMainButton: showTelegramMainButton,
+    hideMainButton: hideTelegramMainButton,
+    haptic: telegramHaptic,
+    openLink: openExternalLink,
+    openTelegramLink: openTelegramUrl,
+    showConfirm: showTelegramConfirm,
+    showAlert: showTelegramAlert,
+    showPopup: showTelegramPopup,
+    themeParams: getThemeParams(),
   }
 }
 
 export function useTelegramBackHandler(callback, enabled = true) {
-  const { tg } = useTelegram()
+  const tg = getRawTelegramWebApp()
   const handlerRef = useRef(callback)
 
   useEffect(() => {

@@ -1,0 +1,125 @@
+# TutorSpace Audit & Surgical Refactor Plan
+
+> **Reference spec:** `TutorSpace_Final_Spec_(1)-8xicyc.md` was provided after the initial audit (not committed in repo). Use it for a requirement-by-requirement gap diff prior to **Phase 3**; do not alter existing UI/UX during Phase 1.
+>
+> **Audit verification baseline (pre-Phase 1):** No repo files were modified during the audit. `bot/node_modules` was not installed: `npm --prefix bot test` (Node `v22.23.5`) passed `bot/tests/security-fixes.test.mjs` (`10/10`) and failed `bot/tests/permissions.test.mjs` (`ERR_MODULE_NOT_FOUND: @supabase/supabase-js`) and `bot/tests/integration-api.test.mjs` (`ERR_MODULE_NOT_FOUND: zod`).
+
+---
+
+## 1. Current Architecture Map
+
+Repository root: `/home/antigravity/sunnatjondev/TutorSpacebot` (commit `4a225ca` already completed an initial SaaS multi-tenant, Zod, M3 UI, and `GroupDetail` split pass).
+
+| Layer | Exact Paths | Role / Current Shape |
+|---|---|---|
+| **Frontend (React 19 + Vite 8 + JS/JSX)** | `tutorspace-app/` | Pure JS/JSX (no TypeScript; JSDoc `@typedef` + `jsconfig.json` with `// @ts-check` used only for new `api/` and `telegram/` modules). React Router 7, TanStack Query 5, Tailwind 3.4, ESLint 10. Unused `@supabase/supabase-js` dep removed in Phase 1. |
+| Entry / Routing / Auth | `tutorspace-app/src/main.jsx`, `App.jsx`, `components/RouteGuard.jsx`, `lib/constants.js` | 21 lazy routes (`/admin/*`, `/teacher/*`, `/student/*`, `/parent/*`), `AuthGate`, `SessionExpiredScreen`, `localStorage` fast-path (`ts_user_role`, `ts_tg_id`). |
+| API Transport & Hooks | `tutorspace-app/src/lib/backend.js` (44 `POST` wrappers), `tutorspace-app/src/hooks/api/` (`auth.js`, `useAdmin.js`, `useGroups.js`, `useStudent.js`, `useTeacher.js`) | Phase 1 wraps this behind `src/lib/api/` (`httpClient` vs `mockClient` via `VITE_PREVIEW_MOCK === 'true'`). `backend.js` remains as a facade. |
+| Telegram & Theme | `tutorspace-app/index.html`, `src/lib/telegram/bridge.js` (Phase 1), `src/hooks/useTelegram.js`, `telegramTheme.js`, `useTheme.jsx` | Synchronous `telegram-web-app.js` script (stripped only when `VITE_PREVIEW_MOCK === 'true'`), LIFO `backButtonStack`, theme sync, haptics, viewport insets. |
+| UI / Design System / i18n | `tutorspace-app/src/index.css`, `tailwind.config.js`, `src/components/ui/`, `src/components/layout/BottomNav.jsx`, `src/i18n/`, `src/utils/` | M3 Expressive primitives, `Onest` font, daylight/night lavender tokens, `uz.js`/`ru.js` (243/243 parity). |
+| Pages (28 files) | `tutorspace-app/src/pages/` (`RoleSelection.jsx`, `admin/*`, `parent/*`, `student/*`, `teacher/*`, `teacher/group-detail/*`) | `TeacherDashboard.jsx` is 1,597 lines; `GroupDetail` is already decomposed into 7 modules under `group-detail/`. |
+| **Backend API + Bot** | `bot/index.js` (1,079 lines), `bot/server.js` (57 `POST` routes + `GET /health`), `bot/bot.js` | **Monolithic entrypoint**: polling Telegram bot + HTTP server + crons (when `RUN_CRONS !== 'false'`). No webhook mode; no graceful shutdown. |
+| Core / Guards / Services | `bot/config.js`, `db.js`, `auth.js`, `validation.js` (57/57 Zod schemas), `rateLimiter.js`, `helpers.js`, `i18n.js`, `bot/lib/` (`parentScope.js`, `salary.js`, `securityPolicies.js`), `bot/services/` (10 files) | Service layer is well-structured and cleanly separated from HTTP routing, though `groupService`, `teacherService`, and `billingService` pull the `bot.js` singleton directly. |
+| **Cron & Worker** | `bot/worker.js`, `bot/cron.js`, `bot/crons/` (5 files) + `bot/services/sessionService.js:58-104` | 8 `setInterval` jobs (2 inline in `cron.js`, 5 in `crons/`, 1 in `sessionService.js`). `worker.js` exists, but `RUN_CRONS` defaults to `true` in `bot/config.js:38` and `bot/railway.json` only launches `node index.js`. |
+| **Backend Tests** | `bot/tests/` (`security-fixes.test.mjs`, `permissions.test.mjs`, `integration-api.test.mjs`, `helpers/fakeSupabase.mjs`) | Unit/service tests exist; **0** tests for `server.js`, `rateLimiter.js`, `index.js`, `cron.js`, `crons/*`, `db.js`, `parentScope.js`, or real Postgres SQL. |
+| **Database SQL** | `sql/README.md`, `sql/00_–02_*.sql`, `sql/migrations/*.sql` (8 files), `sql/legacy/*.sql` (13 archived) | Canonical 11-step sequence; `legacy/` is unreferenced by active migrations. |
+| **Scripts / Deploy** | `package.json`, `vercel.json`, `tutorspace-app/vercel.json`, `bot/railway.json`, `scripts/run-local-stack.sh`, `setup-bot.mjs`, `START.bat`, `bot.env.example` | Divergent configs (`vercel.json` headers missing at root, `bot.env.example` missing 14 vars, `START.bat` uses `localtunnel` and `@tut0rspacebot`, `run-local-stack.sh` only prints echo instructions). |
+| **Unrelated** | `motion-ad/` | Promo video project; out of scope, leave untouched. |
+
+---
+
+## 2. What to Keep Untouched vs. What Needs Fixing
+
+### 2a. Keep Untouched (Strong Foundations)
+- **Design system & animations:** `tutorspace-app/src/index.css:11-142`, `tutorspace-app/tailwind.config.js:14-169`.
+- **M3 UI primitives:** `tutorspace-app/src/components/ui/m3/`, `Avatar.jsx`, visual styling of `Modal.jsx`.
+- **Working user flows & visualizations:** `TeacherDashboard.jsx` hero sparkline + `QuickAttendanceSheet` + `AttendanceSummarySheet`, `TeacherAnalytics.jsx` SVG charts + 7-day heatmap, `TeacherSchedule.jsx`/`StudentSchedule.jsx`, `group-detail/*`, `StudentDashboard.jsx`, `ParentDashboard.jsx`, `Subscription.jsx`, `AddStudent.jsx`, LIFO `backButtonStack`.
+- **Already-hardened backend code:** `verifyTelegramInitData` (`timingSafeEqual`), Zod coverage of all 57 routes, `handleParentInviteCreate` (256-bit tokens), `handlePaymentMarkPaid` CAS update, server-side `handleBillingCreateOrder` pricing, `handleBillingCancelOrder`, `handleStudentCreate` RPC + cross-center validation, CSPRNG tokens & atomic conditional claim updates, `SECURITY DEFINER` + `service_role`-only grants in `10_transactional_rpcs.sql`, `02_SAAS_MULTITENANT.sql` partial unique indexes and `is_center_admin`.
+
+### 2b. Critical Fixes
+- **Security & multi-tenant (`center_id`) leaks:**
+  1. Parent RLS missing `center_id` and `current_user_is_parent()` (`sql/migrations/07_parent_role.sql:57-70,111-214`).
+  2. RLS regression in `sql/migrations/manual_student_telegram_id_nullable.sql:28-42` (resurrects `"Teacher can insert pending transactions"`).
+  3. Cross-student attendance leak in `bot/services/studentService.js:391-399`.
+  4. Cross-center parent notification leak in `bot/cron.js:207-214` when `group.center_id` is null.
+  5. Account / role hijacks: `p2p_send_noproof_` IDOR (`bot/index.js:837-866`), `web_app_data` `set_role` (`bot/index.js:1006-1011`), `join_teacher_` cross-center overwrite (`bot/services/authService.js:246-256`, `bot/index.js:440-448`), unguarded `handleAuthRole` (`bot/services/authService.js:52-95`), deactivated user auth bypass / upsert overwrite (`bot/db.js:82-107`, `bot/index.js:212-219,292-319,364-371`).
+  6. Missing role & `center_id` checks across 7 handlers in `bot/services/teacherService.js`, `requireGroupOwner`/`requireSessionOwner` (`bot/db.js:208,272`), `handlePaymentMarkPaid`, `handleGroupHomeworkDelete`, and teacher-scoped queries across `teacherService`, `exportService`, `groupService`, `sessionService`.
+  7. Parent scope ambiguity & null-center exposure (`bot/lib/parentScope.js:21,24`, `bot/lib/securityPolicies.js:28-29`).
+  8. Silent `SUPABASE_ANON_KEY` fallback (`bot/config.js:25-27`); `bot/index.js:21` omits `SUPERADMIN_TELEGRAM_ID`.
+  9. `SECURITY DEFINER` helpers missing `SET search_path = public`; `group_payment_summary` view missing `security_invoker = true` and `period_year`; `handleBillingStatus` leaking tx/card info to non-admins; `bot/server.js` CORS/URL/body-size/error leaks; `bot/auth.js` future `auth_date` & `0`/`NaN` expiry disable; CSV formula injection; unescaped HTML/Markdown; `rateLimiter.js` limits; `validation.js` bounds/regex; `student_badges` RLS `center_id`; `create_manual_student_with_enrollments` trusting caller `p_is_admin`/`p_center_id`.
+- **DB transactions, UNIQUE constraints, migrations & cron:**
+  10. Non-existent `teacher_invites.created_by` delete (`bot/services/userService.js:34`).
+  11. `transfer_center` wipes new owner's `subscriptions`/`billing_transactions` and only transfers `ownedCenterIds[0]` (`bot/services/userService.js:72-74,120-156`).
+  12. `salary_payouts` missing `center_id` in `UNIQUE` (`sql/01_CENTER_SECURITY_RLS.sql:56`) and overwriting paid snapshots (`bot/services/adminService.js:395-410`).
+  13. Billing/payment TOCTOU & corruption: `handleBillingSubmitPayment` missing status predicate (`billingService.js:254-280`), non-atomic `successful_payment` (`bot/index.js:1024-1060`), `approve_p2p_payment` edge cases (`10_transactional_rpcs.sql:67-104`), `handleStudentRate` overwriting `'paid'` payments (`groupService.js:500-511`), negative/zero/NULL-period payments (`billingService.js:87-89`), `processReferral` overwrite & unapplied bonuses (`authService.js:30-35`), burned tokens on failure (`authService.js:188-256`), `handleInviteJoin` hardcoded `amount: 0`, non-atomic plan limits, 1,000-row truncation in `getCenterUsage`, missing DB `CHECK` constraints, `INTEGER` vs `BIGINT` drift.
+  14. Duplicate cron & `claimNotification` bugs: `RUN_CRONS` defaults to `true`, `autoBilling.js:69` passes student UUID into `BIGINT` `recipient_telegram_id` (`22P02` → fail-open in `cron.js:76-85`), server-local TZ vs `Asia/Tashkent` across crons/helpers/`generateSessions.js`, `setInterval` startup delay & drift, `subscriptionReminder.js:22-25` reverting concurrently paid subscriptions.
+- **Client-trusted inputs & frontend bugs:**
+  15. Client-sent `amount: item.calculatedAmount` in `TeacherManagement.jsx:114`; missing range checks in `TeacherManagement.jsx:66,97` & `StudentsPaymentsSection.jsx:47`.
+  16. `TeacherFinance.jsx` dropped `amount` in `MarkPaymentModal`; `TeacherDashboard.jsx` attendance month mutating hero revenue + payment-row count labeled as students; `GroupDetail.jsx` stale `unpaidCount` & `invite_undefined`; `AttendanceSection.jsx` midnight `00` → `09:00` & unjoined students marked present; `TeacherSchedule.jsx` recurring partial-failure dupes; `StudentSchedule.jsx` subject-based HW match; `ParentDashboard.jsx` swallowed `childrenError` & stuck `demoMode`; `Modal.jsx` scroll-lock bug; `BottomNav.jsx` desktop keyboard false positive; `RouteGuard.jsx` stale role cache; `exportService.js` unquoted `paidAt` comma shifting CSV columns.
+- **Localization & hardcoded strings:**
+  17. `uz.js` and `ru.js` are 243/243 parity; defects are 2 missing referenced keys (`groupDetail.removeStudentConfirm`, `teacherGroups.deleteGroup`), 3 semantic drifts, missing sections (`admin`, `parent`, `salary`, `subscription`, `errors`, `auth`, `modal`), inline `isRu ? ... : ...` and single-language strings, `StudentSettings.jsx:64-66` teacher copy shown to students, `currency.js:11` ignored 3rd `lang` arg & `NaN` on `null`, `bot/i18n.js` HTML `<b>` tags sent with `parse_mode: 'Markdown'`.
+
+### 2c. Codebase-Evidenced Gaps (to be diffed against `TutorSpace_Final_Spec_(1)-8xicyc.md` before Phase 3)
+1. **High:** Partial payments (`paid_amount` column missing despite `'partial'` UI/status).
+2. **High:** Referral `bonus_days` never applied; mutual referral rings unblocked.
+3. **High:** `handleTeacherAnalytics` ignores expired subscription; `autoBilling` skips `billing_day` 29–31 and ignores custom student rates.
+4. **Medium:** `'students'` export unimplemented (`exportService.js:13,79`).
+5. **Medium:** Bot `/schedule` & `/stats` fall through to student branch for `parent`/`admin`.
+6. **Low:** Unused `setRoomColor`, hidden overdue homework in `GroupDetail`, `/admin/groups` missing tab in `BottomNav`, hardcoded years `2026/2027` in `TeacherManagement`.
+
+---
+
+## 3. Phased Execution Roadmap
+
+### Phase 1 — Frontend API Extraction & Standalone Browser Preview (Zero Visual Changes)
+- **Key decisions applied:**
+  - JSDoc `@typedef` + `jsconfig.json` (`// @ts-check`) only on new `api/` and `telegram/` modules (no TypeScript added).
+  - Gate `mockClient`, `PreviewRoleSwitcher`, and conditional stripping of `telegram-web-app.js` strictly on `VITE_PREVIEW_MOCK === 'true'` (works in both `VITE_PREVIEW_MOCK=true npm run dev` and static preview `VITE_PREVIEW_MOCK=true npm run build`).
+  - Default `npm run build` strips mock/switcher completely and preserves the real Telegram script.
+  - `server: { host: true, allowedHosts: true }` configured in `tutorspace-app/vite.config.js`.
+- **Files:**
+  - Add: `REFACTOR_PLAN.md`, `tutorspace-app/jsconfig.json`, `tutorspace-app/src/lib/api/{types.js,httpClient.js,mockClient.js,index.js}`, `tutorspace-app/src/lib/telegram/bridge.js`, `tutorspace-app/src/dev/PreviewRoleSwitcher.jsx`.
+  - Edit: `tutorspace-app/src/lib/{backend.js,constants.js}`, `tutorspace-app/src/hooks/{useTelegram.js,telegramTheme.js,useTheme.jsx}`, `tutorspace-app/src/{App.jsx,main.jsx}`, `tutorspace-app/src/components/{RouteGuard.jsx,layout/BottomNav.jsx}`, `tutorspace-app/src/pages/{student/StudentFinance.jsx,teacher/TeacherFinance.jsx,teacher/TeacherGroups.jsx}`, `tutorspace-app/{vite.config.js,package.json,package-lock.json}`.
+- **Verification:**
+  - `npm --prefix tutorspace-app ci && npm --prefix tutorspace-app run lint`
+  - Default prod `npm --prefix tutorspace-app run build` + `grep -R "PreviewRoleSwitcher\|VITE_PREVIEW_MOCK\|mockClient" tutorspace-app/dist/` (must be empty) + confirm `telegram-web-app.js` present in `dist/index.html`.
+  - `VITE_PREVIEW_MOCK=true npm --prefix tutorspace-app run build` + confirm `telegram-web-app.js` absent in `dist/index.html` + smoke check across all 4 roles (`admin`, `teacher`, `student`, `parent`).
+
+### Phase 2A — Entrypoint Split, Baseline Tests & SQL Hardening
+- **Files:**
+  - Add: `bot/api.js` (HTTP API only — zero bot polling, zero crons), `sql/migrations/11_security_and_integrity_hardening.sql` (parent RLS `center_id` scoping + `current_user_is_parent()`, `student_badges` `center_id` RLS, `SET search_path = public` on `SECURITY DEFINER` helpers, `group_payment_summary` `security_invoker` + `period_year`, `salary_payouts` `UNIQUE(center_id, teacher_id, period_month, period_year)`, `centers.owner_id` check/unique handling, missing `CHECK` constraints, `payments` non-null/range checks, `billing_transactions`/`subscription_plans` `BIGINT`, hardened `approve_p2p_payment`, `create_manual_student_with_enrollments`, `create_center_with_trial`), `scripts/check-migrations.sh`.
+  - Edit: `bot/config.js` (`RUN_CRONS` default `false`, strict service key, `SUPERADMIN_TELEGRAM_ID`, `TIME_ZONE='Asia/Tashkent'`), `bot/worker.js` (single cron runner reusing `bot/db.js`, graceful drain + `clearInterval` handles), `bot/index.js` (bot runner decoupled from API/cron defaults, graceful shutdown), `bot/bot.js` (optional injectable notifier), `bot/railway.json` (split API/bot vs worker), `bot.env.example`, `sql/migrations/manual_student_telegram_id_nullable.sql` (remove legacy policy resurrection), `sql/README.md`.
+- **Verification:**
+  - `npm --prefix bot ci && npm --prefix bot test` (all existing baseline tests green).
+  - Run `scripts/check-migrations.sh` on disposable Postgres twice (clean install + idempotency).
+  - Smoke check `node bot/api.js` (`GET /health` + unauthenticated `401`) and `node bot/worker.js` without starting Telegram polling.
+
+### Phase 2B — Service, Security, Billing & Cron Hardening + Expanded Test Suites
+- **Files:**
+  - Add: `bot/lib/time.js` (`Asia/Tashkent` helpers), `bot/tests/http-server.test.mjs`, `bot/tests/multi-tenant-security.test.mjs`, `bot/tests/billing-payroll-cron.test.mjs`.
+  - Edit: `bot/server.js` (CORS, `try/catch` URL, byte limit/body-after-route, timeouts, safe errors), `bot/auth.js`, `bot/rateLimiter.js`, `bot/validation.js`, `bot/db.js` (deactivated check, role + `center_id` on owner guards, remove dead dupes), `bot/lib/{parentScope,securityPolicies,salary}.js`, `bot/services/{admin,auth,billing,export,group,session,student,subscription,teacher,user}Service.js`, `bot/index.js` (fix `p2p_send_noproof_`, `set_role`, `join_teacher_`, `invite_`, `claim_`, `parent_`, `lang_`, `successful_payment`, HTML escaping, command regex anchors), `bot/cron.js` (fail-closed dedupe, startup tick, `center_id` parent filter), `bot/crons/{autoBilling,generateSessions,hwDeadlineReminder,postLessonNotification,subscriptionReminder}.js`, `bot/tests/helpers/fakeSupabase.mjs` (unique/type checks `23505`/`22P02`, `maybeSingle` >1-row error, `count` before `limit`, error injection, nested joins).
+- **Verification:**
+  - `npm --prefix bot test` (all baseline + new HTTP/security/billing/cron suites passing).
+
+### Phase 3 — Spec Diff, Surgical Bug Fixes & `uz`/`ru` Cleanup (Preserving UX)
+- Run requirement-by-requirement diff against `TutorSpace_Final_Spec_(1)-8xicyc.md` first and confirm scope.
+- **Files:**
+  - `tutorspace-app/src/pages/admin/{TeacherManagement,RoomManagement,AdminDashboard}.jsx`
+  - `tutorspace-app/src/pages/teacher/{TeacherFinance,TeacherDashboard,GroupDetail,TeacherSchedule,TeacherGroups,AddStudent,Subscription,TeacherAnalytics,TeacherSalary,TeacherSettings}.jsx` & `group-detail/{AttendanceSection,StudentsPaymentsSection,HomeworkSection,EditGroupModal,CreateHomeworkModal,dateUtils}.jsx`
+  - `tutorspace-app/src/pages/student/{StudentSchedule,StudentDashboard,StudentFinance,StudentGroups,StudentSettings}.jsx`, `parent/{ParentDashboard,ParentSettings}.jsx`, `RoleSelection.jsx`
+  - `tutorspace-app/src/components/{ui/Modal.jsx,ui/CustomDatePickerModal.jsx,ui/m3/QueryErrorState.jsx,layout/BottomNav.jsx,RouteGuard.jsx}`
+  - `tutorspace-app/src/i18n/{uz,ru}.js`, `tutorspace-app/src/utils/{currency,csv}.js`, `bot/i18n.js`
+  - Approved spec-gap items (e.g. `payments.paid_amount`, referral bonus application, `autoBilling` custom rates & days 29–31, `'students'` export, bot `/schedule`/`/stats` for `parent`/`admin`).
+- **Verification:**
+  - `npm --prefix tutorspace-app run lint && npm --prefix tutorspace-app run build`
+  - `uz`/`ru` key + placeholder parity check + mock-mode browser walkthrough of every fix in `uz`/`ru` and light/dark.
+  - `npm --prefix bot test`
+
+### Phase 4 — End-to-End Integration & Strict Telegram Production Guard
+- **Files:**
+  - `tutorspace-app/src/lib/api/httpClient.js`, `tutorspace-app/src/lib/telegram/bridge.js` (strict production guard: block missing/empty `initData` with localized Telegram-only screen; send `Authorization: tma <initData>`).
+  - `bot/server.js` (strict `WEBAPP_ORIGIN` CORS in prod; no `localhost:5173` fallback when `NODE_ENV=production`).
+  - Root `vercel.json` (sync `Cache-Control` headers from `tutorspace-app/vercel.json`), `scripts/run-local-stack.sh`, `START.bat`, `setup-bot.mjs`.
+- **Verification:**
+  - Default prod build served against local `node bot/api.js` (strict CORS + HMAC-signed test `initData` for all 4 roles) + verify missing `initData` shows localized Telegram-only screen with 0 unauthenticated writes.
+  - `npm --prefix bot test` + clean migration check + manual Telegram Mini App smoke test via `cloudflared` tunnel (`bot/api.js` + `bot/worker.js` + bot runner running separately with no duplicate crons).

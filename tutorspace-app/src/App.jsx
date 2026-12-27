@@ -6,7 +6,17 @@ import { upsertTelegramUser } from './hooks/api/auth'
 import { joinGroupByToken } from './hooks/api/useStudent'
 import { joinStudentClaim, isBackendConfigured, onAuthError } from './lib/backend'
 import { LS_ROLE_KEY, LS_TG_ID_KEY } from './lib/constants'
+import {
+  canCloseTelegram,
+  closeTelegram,
+  getTelegramStartParam,
+  showTelegramAlert,
+} from './lib/telegram/bridge.js'
 import RouteGuard from './components/RouteGuard'
+
+const PreviewRoleSwitcher = import.meta.env.VITE_PREVIEW_MOCK === 'true'
+  ? lazy(() => import('./dev/PreviewRoleSwitcher.jsx'))
+  : null
 
 const RoleSelection = lazy(() => import('./pages/RoleSelection'))
 const TeacherDashboard = lazy(() => import('./pages/teacher/TeacherDashboard'))
@@ -47,7 +57,7 @@ function LoadingScreen() {
 function SessionExpiredScreen({ error }) {
   const { lang } = useI18n()
   const isRu = lang === 'ru'
-  const canClose = Boolean(window?.Telegram?.WebApp?.close)
+  const canClose = canCloseTelegram()
 
   const title = isRu ? 'Сессия Telegram истекла' : 'Telegram sessiyasi tugadi'
   const description = error?.code === 'AUTH_MISSING'
@@ -75,7 +85,7 @@ function SessionExpiredScreen({ error }) {
             <button
               type="button"
               className="m3-btn-outline w-full"
-              onClick={() => window.Telegram.WebApp.close()}
+              onClick={() => closeTelegram()}
             >
               {isRu ? 'Закрыть Mini App' : "Mini App'ni yopish"}
             </button>
@@ -99,8 +109,7 @@ function AuthGate({ onSessionExpired }) {
       const savedTgId = localStorage.getItem(LS_TG_ID_KEY)
       const currentTgId = user ? String(user.id) : null
 
-      const tg = window?.Telegram?.WebApp
-      const startParam = tg?.initDataUnsafe?.start_param || new URLSearchParams(window.location.search).get('startapp')
+      const startParam = getTelegramStartParam()
       const isInvite = startParam && startParam.startsWith('invite_')
       const inviteToken = isInvite ? startParam.replace('invite_', '') : null
       const isClaim = startParam && startParam.startsWith('claim_')
@@ -114,34 +123,23 @@ function AuthGate({ onSessionExpired }) {
             const claimRes = await joinStudentClaim(claimToken)
             if (claimRes.success || claimRes.user) {
               dbUser = { ...(claimRes.user || {}), role: 'student' }
-              if (tg?.showAlert) {
-                tg.showAlert("Telegram profilingiz talaba kartasiga ulandi! 🎉")
-              }
+              await showTelegramAlert("Telegram profilingiz talaba kartasiga ulandi! 🎉")
             } else {
               const claimErr = claimRes.error || "Bog'lash havolasi yaroqsiz yoki muddati tugagan ❌"
-              if (tg?.showAlert) tg.showAlert(claimErr)
-              else alert(claimErr)
+              await showTelegramAlert(claimErr)
             }
           } else if (inviteToken) {
             const joinRes = await joinGroupByToken(inviteToken)
             if (joinRes.success) {
               dbUser = { ...dbUser, role: joinRes.role }
-              if (tg?.showAlert) {
-                tg.showAlert(`Tabriklaymiz! Siz "${joinRes.groupName}" guruhiga qo'shildingiz! 🎉`)
-              } else {
-                alert(`Tabriklaymiz! Siz "${joinRes.groupName}" guruhiga qo'shildingiz! 🎉`)
-              }
+              await showTelegramAlert(`Tabriklaymiz! Siz "${joinRes.groupName}" guruhiga qo'shildingiz! 🎉`)
             } else {
               const errMsg = joinRes.code === 'subscription_expired'
                 ? "Ushbu o'quv markazining obunasi tugagan. O'qituvchi bilan bog'laning."
                 : joinRes.code === 'plan_limit_reached'
                 ? "Markaz tarifidagi o'quvchilar limitiga yetilgan. O'qituvchi bilan bog'laning."
                 : 'Guruh topilmadi yoki taklif havolasi yaroqsiz ❌'
-              if (tg?.showAlert) {
-                tg.showAlert(errMsg)
-              } else {
-                alert(errMsg)
-              }
+              await showTelegramAlert(errMsg)
             }
           }
 
@@ -292,6 +290,11 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
+      {PreviewRoleSwitcher && (
+        <Suspense fallback={null}>
+          <PreviewRoleSwitcher />
+        </Suspense>
+      )}
     </BrowserRouter>
   )
 }

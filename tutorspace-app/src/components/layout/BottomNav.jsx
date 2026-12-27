@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { useI18n } from '../../i18n/index.jsx'
 import { useTelegram } from '../../hooks/useTelegram'
+import { getTelegramViewportHeights, onTelegramViewportChanged } from '../../lib/telegram/bridge.js'
 
 const adminPaths = [
   { icon: LayoutDashboard, path: '/admin/home', key: 'nav.home' },
@@ -46,7 +47,7 @@ export function BottomNav({ role = 'teacher' }) {
   const navigate = useNavigate()
   const location = useLocation()
   const { t } = useI18n()
-  const { haptic, tg } = useTelegram()
+  const { haptic } = useTelegram()
 
   let tabs = teacherPaths
   if (role === 'admin') tabs = adminPaths
@@ -57,23 +58,24 @@ export function BottomNav({ role = 'teacher' }) {
 
   useEffect(() => {
     const handleResize = () => {
-      if (tg && tg.viewportStableHeight > 0) {
-        setIsKeyboardOpen(tg.viewportStableHeight - tg.viewportHeight > 80)
+      const vp = getTelegramViewportHeights()
+      if (vp) {
+        setIsKeyboardOpen(vp.stableHeight - vp.height > 80)
       } else {
         setIsKeyboardOpen(window.innerHeight < window.outerHeight * 0.72)
       }
     }
-    if (tg) tg.onEvent?.('viewportChanged', handleResize)
+    const offViewport = onTelegramViewportChanged(handleResize)
     window.visualViewport?.addEventListener('resize', handleResize)
     window.addEventListener('resize', handleResize)
     handleResize()
 
     return () => {
-      if (tg) tg.offEvent?.('viewportChanged', handleResize)
+      offViewport()
       window.visualViewport?.removeEventListener('resize', handleResize)
       window.removeEventListener('resize', handleResize)
     }
-  }, [tg])
+  }, [])
 
   if (isKeyboardOpen) return null
 

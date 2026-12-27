@@ -1,373 +1,262 @@
-// ─── TutorSpace Backend API Client ─────────────────────────
-// All data flows through the Railway backend.
-// The backend verifies Telegram initData and talks to Supabase
-// using service_role key — no direct Supabase access from frontend.
+// ─── TutorSpace Backend API Facade ─────────────────────────
+// Delegates to src/lib/api/index.js (httpClient by default, or
+// mockClient strictly when VITE_PREVIEW_MOCK === 'true').
+// Kept as a stable facade so existing hooks and pages remain unchanged.
 
-const rawBackendUrl = import.meta.env.VITE_BACKEND_URL
-const backendUrl = rawBackendUrl ? rawBackendUrl.replace(/\/+$/, '') : ''
+import { apiClient, isApiConfigured, AuthError, onAuthError } from './api/index.js'
+import { getTelegramInitData } from './telegram/bridge.js'
 
-export const isBackendConfigured = Boolean(backendUrl)
-
-export class AuthError extends Error {
-  constructor(message, { code = 'AUTH_EXPIRED', status = 401 } = {}) {
-    super(message)
-    this.name = 'AuthError'
-    this.code = code
-    this.status = status
-  }
-}
-
-const authErrorListeners = new Set()
-
-export function onAuthError(listener) {
-  authErrorListeners.add(listener)
-  return () => authErrorListeners.delete(listener)
-}
-
-function notifyAuthError(error) {
-  authErrorListeners.forEach((listener) => {
-    try {
-      listener(error)
-    } catch (listenerErr) {
-      console.error('[AuthError listener]', listenerErr)
-    }
-  })
-}
-
-export function getTelegramInitData() {
-  return window?.Telegram?.WebApp?.initData || ''
-}
-
-async function requestBackend(path, payload = {}) {
-  if (!isBackendConfigured) {
-    throw new Error('Backend URL is not configured (VITE_BACKEND_URL)')
-  }
-
-  const initData = getTelegramInitData()
-  if (!initData) {
-    const authErr = new AuthError('Telegram initData is unavailable — open via Telegram', {
-      code: 'AUTH_MISSING',
-      status: 401,
-    })
-    if (window?.Telegram?.WebApp) {
-      notifyAuthError(authErr)
-    }
-    throw authErr
-  }
-
-  let response
-  try {
-    response = await fetch(`${backendUrl}${path}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ...payload, initData }),
-    })
-  } catch (error) {
-    if (error.name === 'TypeError') {
-      throw new Error(`Tarmoq xatosi yoki server ishlamayapti (Network Error). Backend: ${backendUrl}`, { cause: error })
-    }
-    throw error
-  }
-
-  const data = await response.json().catch(() => ({}))
-  if (response.status === 401) {
-    const authErr = new AuthError(data.error || 'Telegram session expired', {
-      code: data.code || 'AUTH_EXPIRED',
-      status: 401,
-    })
-    notifyAuthError(authErr)
-    throw authErr
-  }
-  if (response.status === 404) {
-    const notFoundErr = new Error("Backend yangilanmagan. TutorSpacebackend ni deploy qiling va qayta urinib ko'ring.")
-    notFoundErr.status = 404
-    throw notFoundErr
-  }
-  if (!response.ok || data.ok === false) {
-    const err = new Error(data.error || `Backend request failed (${response.status})`)
-    err.status = response.status
-    if (data.code) err.code = data.code
-    throw err
-  }
-
-  return data
-}
+export const isBackendConfigured = isApiConfigured
+export { AuthError, onAuthError, getTelegramInitData }
 
 // ─── Auth ──────────────────────────────────────────────────
 
-export async function fetchTrustedSession() {
-  return requestBackend('/api/auth/session')
+export function fetchTrustedSession() {
+  return apiClient.fetchTrustedSession()
 }
 
 export function fetchTrustedUser() {
-  return fetchTrustedSession()
+  return apiClient.fetchTrustedUser()
 }
 
-export async function saveTrustedRole(role, centerName) {
-  return requestBackend('/api/auth/role', { role, centerName })
+export function saveTrustedRole(role, centerName) {
+  return apiClient.saveTrustedRole(role, centerName)
 }
 
-export async function joinTrustedInvite(inviteToken) {
-  return requestBackend('/api/auth/invite/join', { inviteToken })
+export function joinTrustedInvite(inviteToken) {
+  return apiClient.joinTrustedInvite(inviteToken)
 }
 
-export async function joinStudentClaim(claimToken) {
-  return requestBackend('/api/auth/student-claim/join', { claimToken })
+export function joinStudentClaim(claimToken) {
+  return apiClient.joinStudentClaim(claimToken)
+}
+
+export function joinTeacherInvite(token) {
+  return apiClient.joinTeacherInvite(token)
 }
 
 // ─── Teacher API ───────────────────────────────────────────
 
 export function fetchTeacherDashboard(month, year) {
-  return requestBackend('/api/teacher/dashboard', { month, year })
+  return apiClient.fetchTeacherDashboard(month, year)
 }
 
 export function fetchTeacherGroups() {
-  return requestBackend('/api/teacher/groups')
+  return apiClient.fetchTeacherGroups()
 }
 
 export function fetchTeacherPayments(filter = 'all') {
-  return requestBackend('/api/teacher/payments', { filter })
+  return apiClient.fetchTeacherPayments(filter)
 }
 
 export function fetchTeacherSchedule(weekStart, all = false) {
-  return requestBackend('/api/teacher/schedule', { weekStart, all })
+  return apiClient.fetchTeacherSchedule(weekStart, all)
 }
 
 export function fetchTeacherAnalytics() {
-  return requestBackend('/api/teacher/analytics', {})
+  return apiClient.fetchTeacherAnalytics()
 }
 
 export function fetchTeacherExport(type = 'payments') {
-  return requestBackend('/api/teacher/export', { type })
+  return apiClient.fetchTeacherExport(type)
 }
 
 // ─── Group Management ─────────────────────────────────────
 
-export function createGroup({ name, subject, roomId, teacherId, color, billing_day, price_per_month }) {
-  return requestBackend('/api/groups/create', {
-    name,
-    subject,
-    roomId,
-    teacherId,
-    color,
-    billing_day,
-    price_per_month,
-  })
+export function createGroup(params) {
+  return apiClient.createGroup(params)
 }
 
 export function deleteGroup(groupId) {
-  return requestBackend('/api/groups/delete', { groupId })
+  return apiClient.deleteGroup(groupId)
 }
 
-export function updateGroup({ groupId, name, subject, telegram_group_link, color, billing_day, price_per_month, schedule_template, roomId, teacherId }) {
-  return requestBackend('/api/groups/update', {
-    groupId,
-    name,
-    subject,
-    telegram_group_link,
-    color,
-    billing_day,
-    price_per_month,
-    schedule_template,
-    roomId,
-    teacherId,
-  })
+export function updateGroup(params) {
+  return apiClient.updateGroup(params)
 }
 
 export function fetchGroupDetail(groupId) {
-  return requestBackend('/api/groups/detail', { groupId })
+  return apiClient.fetchGroupDetail(groupId)
 }
 
 export function fetchGroupHomework(groupId) {
-  return requestBackend('/api/groups/homework', { groupId })
+  return apiClient.fetchGroupHomework(groupId)
 }
 
-export function createHomework({ groupId, title, dueDate, description }) {
-  return requestBackend('/api/groups/homework/create', { groupId, title, dueDate, description })
+export function createHomework(params) {
+  return apiClient.createHomework(params)
 }
 
-export function saveAttendance({ sessionId, studentId, present }) {
-  return requestBackend('/api/groups/attendance', { sessionId, studentId, present })
+export function saveAttendance(params) {
+  return apiClient.saveAttendance(params)
 }
 
 export function deleteGroupHomework(homeworkId) {
-  return requestBackend('/api/groups/homework/delete', { homeworkId })
+  return apiClient.deleteGroupHomework(homeworkId)
 }
 
 // ─── Student Management ───────────────────────────────────
 
-export function createStudent({ name, contact, groupIds, monthlyRate }) {
-  return requestBackend('/api/students/create', { name, contact, groupIds, monthlyRate })
+export function createStudent(params) {
+  return apiClient.createStudent(params)
 }
 
-export function removeStudent({ groupId, studentId }) {
-  return requestBackend('/api/students/remove', { groupId, studentId })
+export function removeStudent(params) {
+  return apiClient.removeStudent(params)
 }
 
-export function updateStudentRate({ groupId, studentId, amount }) {
-  return requestBackend('/api/students/rate', { groupId, studentId, amount })
+export function updateStudentRate(params) {
+  return apiClient.updateStudentRate(params)
 }
 
 // ─── Sessions ─────────────────────────────────────────────
 
-export function createSession({ groupId, scheduledAt, durationMin }) {
-  return requestBackend('/api/sessions/create', { groupId, scheduledAt, durationMin })
+export function createSession(params) {
+  return apiClient.createSession(params)
 }
 
-export function updateSessionStatus({ sessionId, status, notes }) {
-  return requestBackend('/api/sessions/update', { sessionId, status, notes })
+export function updateSessionStatus(params) {
+  return apiClient.updateSessionStatus(params)
 }
 
 export function deleteSession(sessionId) {
-  return requestBackend('/api/sessions/delete', { sessionId })
+  return apiClient.deleteSession(sessionId)
 }
 
 // ─── Payments ─────────────────────────────────────────────
 
-export function markPaymentPaid({ paymentId, method, note }) {
-  return requestBackend('/api/payments/mark-paid', { paymentId, method, note })
+export function markPaymentPaid(params) {
+  return apiClient.markPaymentPaid(params)
 }
 
-export function createPayment({ studentId, groupId, teacherId, amount, month, year }) {
-  return requestBackend('/api/payments/create', { studentId, groupId, teacherId, amount, month, year })
+export function createPayment(params) {
+  return apiClient.createPayment(params)
 }
 
 // ─── Student-side API ─────────────────────────────────────
 
 export function fetchStudentDashboard(studentId) {
-  return requestBackend('/api/student/dashboard', { studentId })
+  return apiClient.fetchStudentDashboard(studentId)
 }
 
 export function fetchStudentGroups(studentId) {
-  return requestBackend('/api/student/groups', { studentId })
+  return apiClient.fetchStudentGroups(studentId)
 }
 
 export function fetchStudentPayments(studentId) {
-  return requestBackend('/api/student/payments', { studentId })
+  return apiClient.fetchStudentPayments(studentId)
 }
 
 export function fetchStudentSchedule(weekStart, studentId, all = false) {
-  return requestBackend('/api/student/schedule', { weekStart, studentId, all })
+  return apiClient.fetchStudentSchedule(weekStart, studentId, all)
 }
 
 export function fetchStudentHomework(studentId) {
-  return requestBackend('/api/student/homework', { studentId })
+  return apiClient.fetchStudentHomework(studentId)
 }
 
 export function fetchParentChildren() {
-  return requestBackend('/api/parent/children')
+  return apiClient.fetchParentChildren()
 }
 
 export function createParentInvite(studentId) {
-  return requestBackend('/api/parent/invites/create', studentId ? { studentId } : {})
+  return apiClient.createParentInvite(studentId)
 }
 
-
-export function markHomeworkDone({ submissionId, done }) {
-  return requestBackend('/api/student/homework/done', { submissionId, done })
+export function markHomeworkDone(params) {
+  return apiClient.markHomeworkDone(params)
 }
 
 // ─── Group Attendance Queries ─────────────────────────────
 
-export function fetchGroupDayAttendance({ groupId, date, startDate, endDate }) {
-  const safeDate = date || startDate || new Date()
-  return requestBackend('/api/groups/day-attendance', {
-    groupId,
-    date: safeDate instanceof Date ? safeDate.toISOString() : safeDate,
-    startDate: startDate ? (startDate instanceof Date ? startDate.toISOString() : startDate) : undefined,
-    endDate: endDate ? (endDate instanceof Date ? endDate.toISOString() : endDate) : undefined,
-  })
+export function fetchGroupDayAttendance(params) {
+  return apiClient.fetchGroupDayAttendance(params)
 }
 
 export function fetchGroupMonthlyStats(groupId) {
-  return requestBackend('/api/groups/monthly-stats', { groupId })
+  return apiClient.fetchGroupMonthlyStats(groupId)
 }
 
 // ─── User Settings ────────────────────────────────────────
 
 export function updateUserSettings(payload) {
-  return requestBackend('/api/user/settings', payload)
+  return apiClient.updateUserSettings(payload)
 }
 
-export function deleteUserAccount({ transferOwnerId, confirmDeleteCenter } = {}) {
-  return requestBackend('/api/user/delete', { transferOwnerId, confirmDeleteCenter })
+export function deleteUserAccount(params = {}) {
+  return apiClient.deleteUserAccount(params)
 }
 
 export function remindDebtors(params = {}) {
-  return requestBackend('/api/teacher/remind-debtors', params)
+  return apiClient.remindDebtors(params)
 }
 
 export function remindStudent(paymentId) {
-  return requestBackend('/api/teacher/remind-student', { paymentId })
+  return apiClient.remindStudent(paymentId)
 }
 
 // ─── Center Admin API ──────────────────────────────────────
 
 export function fetchAdminDashboard(month, year) {
-  return requestBackend('/api/admin/dashboard', { month, year })
+  return apiClient.fetchAdminDashboard(month, year)
 }
 
 export function fetchAdminTeachers() {
-  return requestBackend('/api/admin/teachers')
+  return apiClient.fetchAdminTeachers()
 }
 
-export function updateAdminTeacher({ teacherId, salary_type, salary_rate }) {
-  return requestBackend('/api/admin/teachers/update', { teacherId, salary_type, salary_rate })
+export function updateAdminTeacher(params) {
+  return apiClient.updateAdminTeacher(params)
 }
 
-export function createAdminTeacherInvite({ salary_type, salary_rate }) {
-  return requestBackend('/api/admin/teachers/invite', { salary_type, salary_rate })
+export function createAdminTeacherInvite(params) {
+  return apiClient.createAdminTeacherInvite(params)
 }
 
 export function fetchAdminRooms() {
-  return requestBackend('/api/admin/rooms')
+  return apiClient.fetchAdminRooms()
 }
 
-export function createAdminRoom({ name, capacity, color }) {
-  return requestBackend('/api/admin/rooms/create', { name, capacity, color })
+export function createAdminRoom(params) {
+  return apiClient.createAdminRoom(params)
 }
 
 export function deleteAdminRoom(roomId) {
-  return requestBackend('/api/admin/rooms/delete', { roomId })
+  return apiClient.deleteAdminRoom(roomId)
 }
 
 export function fetchAdminPayroll(month, year) {
-  return requestBackend('/api/admin/payroll', { month, year })
+  return apiClient.fetchAdminPayroll(month, year)
 }
 
-export function markAdminSalaryPaid({ teacherId, month, year, amount }) {
-  return requestBackend('/api/admin/payroll/mark-paid', { teacherId, month, year, amount })
-}
-
-export function joinTeacherInvite(token) {
-  return requestBackend('/api/auth/teacher-invite/join', { token })
+export function markAdminSalaryPaid(params) {
+  return apiClient.markAdminSalaryPaid(params)
 }
 
 // ─── Teacher Salary API ───────────────────────────────────
 
 export function fetchTeacherSalary(month, year) {
-  return requestBackend('/api/teacher/my-salary', { month, year })
+  return apiClient.fetchTeacherSalary(month, year)
 }
 
 // ─── Multi-Tenant SaaS Billing API ────────────────────────
 
 export function fetchBillingStatus() {
-  return requestBackend('/api/billing/status')
+  return apiClient.fetchBillingStatus()
 }
 
-export function createBillingOrder({ planId }) {
-  return requestBackend('/api/billing/create-order', { planId })
+export function createBillingOrder(params) {
+  return apiClient.createBillingOrder(params)
 }
 
-export function submitBillingPayment({ orderId, note }) {
-  return requestBackend('/api/billing/submit-payment', { orderId, note })
+export function submitBillingPayment(params) {
+  return apiClient.submitBillingPayment(params)
 }
 
 export function cancelBillingOrder(orderId) {
-  return requestBackend('/api/billing/cancel-order', { orderId })
+  return apiClient.cancelBillingOrder(orderId)
 }
 
 export function toggleAutoRenew(autoRenew) {
-  return requestBackend('/api/billing/auto-renew', { autoRenew })
+  return apiClient.toggleAutoRenew(autoRenew)
 }
-

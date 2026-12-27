@@ -8,7 +8,7 @@ import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useI18n } from '../../i18n/index.jsx'
 import { useTeacherGroups, useCreateGroup, useDeleteGroup } from '../../hooks/api/useTeacher'
 
-function CreateGroupModal({ onClose, onCreated, telegramId, haptic }) {
+function CreateGroupModal({ onClose, onCreated, telegramId, haptic, showPopup }) {
   const { t } = useI18n()
   const [name, setName] = useState('')
   const [subject, setSubject] = useState('')
@@ -34,15 +34,11 @@ function CreateGroupModal({ onClose, onCreated, telegramId, haptic }) {
       } else if (err.message === 'subscription_expired') {
         msg = "Obuna muddati tugagan! Obunangizni uzaytiring."
       }
-      if (window.Telegram?.WebApp?.showPopup) {
-        window.Telegram.WebApp.showPopup({
-          title: 'Xatolik',
-          message: msg,
-          buttons: [{ type: 'ok' }]
-        })
-      } else {
-        alert(msg)
-      }
+      await showPopup?.({
+        title: 'Xatolik',
+        message: msg,
+        buttons: [{ type: 'ok' }],
+      })
     }
   }
 
@@ -75,7 +71,7 @@ function CreateGroupModal({ onClose, onCreated, telegramId, haptic }) {
 }
 
 export default function TeacherGroups() {
-  const { user, haptic, showConfirm } = useTelegram()
+  const { user, haptic, showConfirm, showPopup } = useTelegram()
   const { t, lang } = useI18n()
   const navigate = useNavigate()
   const location = useLocation()
@@ -234,6 +230,7 @@ export default function TeacherGroups() {
           onClose={() => setShowCreate(false)}
           onCreated={refetch}
           haptic={haptic}
+          showPopup={showPopup}
         />
       </Modal>
 

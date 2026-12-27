@@ -1,11 +1,11 @@
 import { createContext, useContext, useEffect, useState } from 'react'
+import { LS_THEME_KEY } from '../lib/constants.js'
+import { onTelegramThemeChanged } from '../lib/telegram/bridge.js'
 import { getTelegramColorScheme, syncTelegramThemeColors } from './telegramTheme.js'
-
-const THEME_STORAGE_KEY = 'tutorspace-theme'
 
 function getValidStoredTheme() {
   try {
-    const stored = localStorage.getItem(THEME_STORAGE_KEY)
+    const stored = localStorage.getItem(LS_THEME_KEY)
     return stored === 'light' || stored === 'dark' ? stored : null
   } catch {
     return null
@@ -29,18 +29,10 @@ export function ThemeProvider({ children }) {
 
   useEffect(() => {
     if (hasOverride) return undefined
-    const tg = window?.Telegram?.WebApp
-    if (!tg?.onEvent) return undefined
-
-    const handleThemeChanged = () => {
-      const nextScheme = getTelegramColorScheme(tg)
+    return onTelegramThemeChanged(() => {
+      const nextScheme = getTelegramColorScheme()
       if (nextScheme) setTheme(nextScheme)
-    }
-
-    tg.onEvent('themeChanged', handleThemeChanged)
-    return () => {
-      tg.offEvent?.('themeChanged', handleThemeChanged)
-    }
+    })
   }, [hasOverride])
 
   const toggleTheme = () => {
@@ -48,7 +40,7 @@ export function ThemeProvider({ children }) {
     setTheme((prev) => {
       const next = prev === 'light' ? 'dark' : 'light'
       try {
-        localStorage.setItem(THEME_STORAGE_KEY, next)
+        localStorage.setItem(LS_THEME_KEY, next)
       } catch (err) {
         console.warn('[Theme] Failed to save theme:', err)
       }
@@ -63,6 +55,7 @@ export function ThemeProvider({ children }) {
   )
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useTheme() {
   const context = useContext(ThemeContext)
   if (context === undefined) {

@@ -20,6 +20,8 @@ export default function RouteGuard({ role, children }) {
   const { user, ready } = useTelegram()
   const [status, setStatus] = useState('checking')
 
+  const roleKey = Array.isArray(role) ? role.join(',') : role
+
   useEffect(() => {
     if (!ready) return
 
@@ -31,15 +33,15 @@ export default function RouteGuard({ role, children }) {
         return
       }
 
-        const allowedRoles = Array.isArray(role) ? role : [role]
+      const allowedRoles = roleKey ? roleKey.split(',') : []
 
-        // Fast path to avoid API calls on every page transition
-        const savedRole = localStorage.getItem(LS_ROLE_KEY)
-        const savedTgId = localStorage.getItem(LS_TG_ID_KEY)
-        if (allowedRoles.includes(savedRole) && savedTgId === String(user.id)) {
-          setStatus('allowed')
-          return
-        }
+      // Fast path to avoid API calls on every page transition
+      const savedRole = localStorage.getItem(LS_ROLE_KEY)
+      const savedTgId = localStorage.getItem(LS_TG_ID_KEY)
+      if (allowedRoles.includes(savedRole) && savedTgId === String(user.id)) {
+        setStatus('allowed')
+        return
+      }
 
       try {
         const dbUser = await upsertTelegramUser(user)
@@ -64,9 +66,9 @@ export default function RouteGuard({ role, children }) {
 
         // Fallback to localStorage if backend is not available
         if (!isBackendConfigured) {
-          const savedRole = localStorage.getItem(LS_ROLE_KEY)
-          const savedTgId = localStorage.getItem(LS_TG_ID_KEY)
-          setStatus(allowedRoles.includes(savedRole) && savedTgId === String(user.id) ? 'allowed' : 'denied')
+          const cachedRole = localStorage.getItem(LS_ROLE_KEY)
+          const cachedTgId = localStorage.getItem(LS_TG_ID_KEY)
+          setStatus(allowedRoles.includes(cachedRole) && cachedTgId === String(user.id) ? 'allowed' : 'denied')
           return
         }
 
@@ -79,7 +81,7 @@ export default function RouteGuard({ role, children }) {
     return () => {
       cancelled = true
     }
-  }, [ready, role, user])
+  }, [ready, roleKey, user])
 
   if (status === 'checking') return <RouteLoading />
 

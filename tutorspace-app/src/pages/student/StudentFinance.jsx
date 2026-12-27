@@ -7,7 +7,7 @@ import { formatUZS } from '../../utils/currency'
 import { useStudentPayments } from '../../hooks/api/useStudent'
 
 export default function StudentFinance() {
-  const { user, haptic } = useTelegram()
+  const { user, haptic, openTelegramLink } = useTelegram()
   const { t, lang } = useI18n()
   const { data: payments, isLoading, isError, error, refetch, isFetching } = useStudentPayments(user?.id)
   const displayPayments = payments || []
@@ -58,9 +58,9 @@ export default function StudentFinance() {
                 const teacher = unpaidPayment?.teacher
                 if (teacher) {
                   if (teacher.username) {
-                    window.Telegram?.WebApp?.openTelegramLink(`https://t.me/${teacher.username}`)
+                    openTelegramLink(`https://t.me/${teacher.username}`)
                   } else if (teacher.telegram_id) {
-                    window.Telegram?.WebApp?.openTelegramLink(`https://t.me/user?id=${teacher.telegram_id}`)
+                    openTelegramLink(`https://t.me/user?id=${teacher.telegram_id}`)
                   }
                 }
               }}

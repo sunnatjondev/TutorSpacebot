@@ -104,7 +104,7 @@ function MarkPaymentModal({ student, onClose, onPaid, t, haptic }) {
 }
 
 export default function TeacherFinance() {
-  const { user, haptic, openTelegramLink } = useTelegram()
+  const { user, haptic, openTelegramLink, showAlert, showConfirm } = useTelegram()
   const { t, lang } = useI18n()
   const location = useLocation()
   const isAdmin = location.pathname.startsWith('/admin')
@@ -206,29 +206,27 @@ export default function TeacherFinance() {
     try {
       const res = await remindStudent(payment.id)
       if (res.sent) {
-        window.Telegram?.WebApp?.showAlert?.(
+        await showAlert(
           lang === 'ru' ? 'Напоминание успешно отправлено через бот!' : 'Eslatma bot orqali muvaffaqiyatli yuborildi!'
         )
         setSelectedPayment(null)
       } else {
         if (student.username) {
-          window.Telegram?.WebApp?.showConfirm?.(
-            lang === 'ru' 
+          const ok = await showConfirm(
+            lang === 'ru'
               ? `У студента не зарегистрирован чат с ботом. Открыть личный чат с @${student.username.replace(/^@/, '')}?`
-              : `Talaba bot bilan suhbatni boshlamagan. @${student.username.replace(/^@/, '')} bilan shaxsiy chatni ochishni xohlaysizmi?`,
-            (ok) => {
-              if (ok) openTelegramLink(`https://t.me/${student.username.replace(/^@/, '')}`)
-            }
+              : `Talaba bot bilan suhbatni boshlamagan. @${student.username.replace(/^@/, '')} bilan shaxsiy chatni ochishni xohlaysizmi?`
           )
+          if (ok) openTelegramLink(`https://t.me/${student.username.replace(/^@/, '')}`)
         } else {
           navigator.clipboard.writeText(res.text).then(() => {
-            window.Telegram?.WebApp?.showAlert?.(
+            showAlert(
               lang === 'ru'
                 ? `Бот не может написать студенту (нет активного чата), и у него нет юзернейма. Текст напоминания скопирован в буфер обмена:\n\n"${res.text}"`
                 : `Bot talabaga yoza olmaydi (faol chat yo'q) va talabada username ham yo'q. Eslatma matni buferga nusxalandi:\n\n"${res.text}"`
             )
           }).catch(() => {
-            window.Telegram?.WebApp?.showAlert?.(`Eslatma:\n\n"${res.text}"`)
+            showAlert(`Eslatma:\n\n"${res.text}"`)
           })
         }
       }

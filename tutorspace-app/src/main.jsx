@@ -10,7 +10,12 @@ import './index.css'
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: 1,
+      retry(failureCount, error) {
+        if (error?.name === 'AuthError') return false
+        const status = error?.status
+        if (typeof status === 'number' && status >= 400 && status < 500) return false
+        return failureCount < 1
+      },
       refetchOnWindowFocus: false,
       staleTime: 60_000,
     },
