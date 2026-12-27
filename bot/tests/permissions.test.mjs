@@ -132,7 +132,8 @@ describe('Multi-Tenant SaaS: Real RBAC, Parent Invite Scope & AutoBilling Isolat
 
   describe('3. runAutoBilling Parent Notification Center Isolation (real cron)', () => {
     it('notifies only parents linked to group.center_id and skips groups without center_id', async () => {
-      const today = new Date().getDate()
+      const daytimeNow = new Date('2026-12-27T07:00:00.000Z') // 12:00 Asia/Tashkent (outside quiet hours)
+      const today = 27
       const fakeDb = createFakeSupabase({
         users: [
           { id: STUDENT_1, telegram_id: 10001, first_name: 'Student', last_name: 'One', language: 'uz' },
@@ -152,7 +153,7 @@ describe('Multi-Tenant SaaS: Real RBAC, Parent Invite Scope & AutoBilling Isolat
           { id: 'pr-b', parent_id: PARENT_B, student_id: STUDENT_1, center_id: CENTER_B },
         ],
         subscriptions: [
-          { id: 'sub-a', center_id: CENTER_A, status: 'active', expires_at: new Date(Date.now() + 7 * 86400000).toISOString() },
+          { id: 'sub-a', center_id: CENTER_A, status: 'active', expires_at: new Date(daytimeNow.getTime() + 7 * 86400000).toISOString() },
         ],
         payments: [],
       })
@@ -165,7 +166,7 @@ describe('Multi-Tenant SaaS: Real RBAC, Parent Invite Scope & AutoBilling Isolat
       }
       const claimAll = async () => true
 
-      await runAutoBilling(fakeBot, fakeDb, claimAll)
+      await runAutoBilling(fakeBot, fakeDb, claimAll, daytimeNow)
 
       assert.equal(sentTo.includes(20001), true, 'Parent in Center A must receive notification')
       assert.equal(sentTo.includes(20002), false, 'Parent in Center B must NOT receive notification')

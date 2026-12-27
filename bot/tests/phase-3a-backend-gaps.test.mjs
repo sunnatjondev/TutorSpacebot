@@ -353,27 +353,53 @@ describe('Phase 3A backend gaps', () => {
     assert.equal(quietSkip.skipped, true)
     assert.equal(quietSkip.reason, 'quiet_hours')
 
+    const CENTER_B = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+    const GROUP_B = '77777777-7777-7777-7777-888888888888'
     const parentDb = createFakeSupabase({
       parent_relations: [{ parent_id: PARENT_A, student_id: STUDENT_1, center_id: CENTER_A }],
       users: [{ id: STUDENT_1, first_name: 'Ali', last_name: 'Vali' }],
       attendance: [
-        { student_id: STUDENT_1, present: true },
-        { student_id: STUDENT_1, present: false },
+        { session_id: 's-1', student_id: STUDENT_1, present: true },
+        { session_id: 's-2', student_id: STUDENT_1, present: false },
+        { session_id: 's-foreign', student_id: STUDENT_1, present: true },
       ],
-      group_members: [{ student_id: STUDENT_1, group_id: GROUP_1 }],
-      groups: [{ id: GROUP_1, name: 'Math', subject: 'Algebra', center_id: CENTER_A }],
-      sessions: [{
-        id: 's-1',
-        group_id: GROUP_1,
-        scheduled_at: '2026-12-27T05:00:00.000Z',
-        duration_min: 90,
-        status: 'upcoming',
-      }],
+      group_members: [
+        { student_id: STUDENT_1, group_id: GROUP_1 },
+        { student_id: STUDENT_1, group_id: GROUP_B },
+      ],
+      groups: [
+        { id: GROUP_1, name: 'Math', subject: 'Algebra', center_id: CENTER_A },
+        { id: GROUP_B, name: 'Foreign', subject: 'Other', center_id: CENTER_B },
+      ],
+      sessions: [
+        {
+          id: 's-1',
+          group_id: GROUP_1,
+          scheduled_at: '2026-12-27T05:00:00.000Z',
+          duration_min: 90,
+          status: 'upcoming',
+        },
+        {
+          id: 's-2',
+          group_id: GROUP_1,
+          scheduled_at: '2026-12-28T05:00:00.000Z',
+          duration_min: 90,
+          status: 'done',
+        },
+        {
+          id: 's-foreign',
+          group_id: GROUP_B,
+          scheduled_at: '2026-12-27T05:00:00.000Z',
+          duration_min: 90,
+          status: 'done',
+        },
+      ],
     })
 
     const stats = await buildParentStatsMessage(parentDb, { id: PARENT_A, role: 'parent', center_id: CENTER_A }, 'uz')
     assert.equal(stats.includes('Ali Vali'), true)
     assert.equal(stats.includes('50%'), true)
+    assert.equal(stats.includes('(2 dars)'), true)
 
     const schedule = await buildParentScheduleMessage(
       parentDb,
@@ -438,9 +464,34 @@ describe('Phase 3A backend gaps', () => {
     )
     fakeDb.tables.group_members.pop()
 
+    // If inserting the claim token fails, users.telegram_id/username/photo_url must be restored
+    fakeDb.injectErrorOnce(
+      (q) => q.table === 'student_claim_tokens' && q.op === 'insert',
+      { code: '23505', message: 'claim token insert failed' }
+    )
+    const rollbackStudentId = '66666666-6666-6666-6666-666666666666'
+    fakeDb.tables.users.push({
+      id: rollbackStudentId,
+      role: 'student',
+      telegram_id: 40004,
+      username: 'rollback_user',
+      photo_url: 'https://example.com/photo.jpg',
+      first_name: 'Roll',
+      last_name: 'Back',
+    })
+    fakeDb.tables.group_members.push({ group_id: GROUP_1, student_id: rollbackStudentId })
+    await assert.rejects(
+      () => handleStudentUnlink({ id: 2 }, { studentId: rollbackStudentId }, deps),
+      (err) => err.code === '23505'
+    )
+    const restored = fakeDb.tables.users.find((u) => u.id === rollbackStudentId)
+    assert.equal(restored.telegram_id, 40004)
+    assert.equal(restored.username, 'rollback_user')
+    assert.equal(restored.photo_url, 'https://example.com/photo.jpg')
+
     const unlinked = await handleStudentUnlink({ id: 2 }, { studentId: STUDENT_1 }, deps)
     assert.equal(unlinked.unlinked, true)
-    assert.equal(fakeDb.tables.users.length, 4)
+    assert.equal(fakeDb.tables.users.length, 5)
     assert.equal(fakeDb.tables.users.find((u) => u.id === STUDENT_1).telegram_id, null)
     assert.equal(fakeDb.tables.users.find((u) => u.id === STUDENT_1).role, 'student')
     assert.equal(fakeDb.tables.student_claim_tokens.length, 1)

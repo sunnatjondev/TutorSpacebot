@@ -143,3 +143,33 @@ Repository root: `/home/antigravity/sunnatjondev/TutorSpacebot` (commit `4a225ca
 - **Verification:**
   - Default prod build served against local `node bot/api.js` (strict CORS + HMAC-signed test `initData` for all 4 roles) + verify missing `initData` shows localized Telegram-only screen with 0 unauthenticated writes.
   - `npm --prefix bot test` + clean migration check + manual Telegram Mini App smoke test via `cloudflared` tunnel (`bot/api.js` + `bot/worker.js` + bot runner running separately with no duplicate crons).
+
+### Phase 4 Sign-Off (`refactor/phase-4-prod-readiness`)
+- [x] `bot/services/botCommandService.js` (`buildParentStatsMessage`): scoped `attendance` strictly via `group_members` → `sessions` belonging to each child's resolved `center_id` (regression test added in `bot/tests/phase-3a-backend-gaps.test.mjs`).
+- [x] `bot/services/groupService.js` (`handleStudentUnlink`): added compensating rollback restoring `users.telegram_id`, `username`, and `photo_url` if `student_claim_tokens` insert fails (regression test added in `bot/tests/phase-3a-backend-gaps.test.mjs`).
+- [x] Fixed quiet-hours flakiness in `bot/tests/permissions.test.mjs` (`runAutoBilling` test uses fixed daytime `Asia/Tashkent` timestamp).
+- [x] Audited `bot/auth.js` (strict HMAC-SHA256 `timingSafeEqual`, zero dev bypasses) and `bot/server.js` (no `localhost`/`127.0.0.1` CORS origins when `NODE_ENV=production`).
+- [x] Audited deploy configs (`bot.env.example`, `vercel.json`, `bot/railway.json`, `package.json`, `bot/package.json`) and removed hardcoded `@tut0rspacebot` from `setup-bot.mjs`.
+- [x] Verified: `npm --prefix bot test` (**56/56 pass**), `./scripts/check-migrations.sh` (**exit 0**, 2 idempotent passes + static + behavioral RLS checks), `npm --prefix tutorspace-app run lint` (**exit 0**), `npm --prefix tutorspace-app run build` (**exit 0**, `DIST_CHECK=CLEAN`).
+
+### Production Rollout Checklist
+1. **Apply SQL migrations (Supabase SQL Editor / `psql`) in order:**
+   - `sql/migrations/11_security_and_integrity_hardening.sql`
+   - `sql/migrations/12_phase3a_backend_gaps.sql`
+2. **Required environment variables per service (see `bot.env.example`):**
+   - **Shared (all 3 backend services):** `NODE_ENV=production`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `BOT_TOKEN`, `BOT_USERNAME`, `SUPERADMIN_TELEGRAM_ID`, `TIME_ZONE=Asia/Tashkent`.
+   - **`api` service:** `PORT`, `API_PORT`, `WEBAPP_URL`, `WEBAPP_ORIGIN` (exact prod frontend origin, no trailing slash), `SUPABASE_JWT_SECRET`, `TELEGRAM_INIT_DATA_MAX_AGE_SECONDS=86400`, `SUPABASE_APP_JWT_TTL_SECONDS=3600`, `PAYMENT_CARD_NUMBER`, `PAYMENT_CARD_HOLDER`, `RUN_API=false`, `RUN_CRONS=false`.
+   - **`bot` service:** `WEBAPP_URL`, `RUN_API=false`, `RUN_CRONS=false`.
+   - **`worker` service:** `RUN_API=false`, `RUN_CRONS=false` (single replica only to prevent duplicate crons).
+   - **Frontend (Vercel):** `VITE_API_URL` (prod `api` URL); **do NOT set `VITE_PREVIEW_MOCK`** in production.
+3. **3-process backend startup commands (from `bot/`):**
+   - API: `npm --prefix bot run api` (`node api.js`, healthcheck `GET /health`)
+   - Bot: `npm --prefix bot run bot` (`node index.js`, polling only)
+   - Worker: `npm --prefix bot run worker` (`node worker.js`, single cron runner)
+4. **Merge order to `main`:**
+   - Merge sequentially (or fast-forward directly from `refactor/phase-4-prod-readiness`, which already includes Phase 1 → 2A → 2B → 3A → 3B → 4):
+     1. Apply SQL migrations `11` & `12` in Supabase **before** deploying backend.
+     2. Deploy `api`, `bot`, and `worker` with env vars above.
+     3. Deploy Vercel production frontend (`npm run build`, `VITE_PREVIEW_MOCK` unset).
+     4. Run `node setup-bot.mjs` if bot commands/descriptions need refreshing.
+

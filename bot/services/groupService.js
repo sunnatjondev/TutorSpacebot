@@ -784,7 +784,7 @@ export async function handleStudentUnlink(telegramUser, body = {}, deps = {}) {
 
   const { data: student, error } = await supabaseClient
     .from('users')
-    .select('id, telegram_id, role, deactivated_at, first_name, last_name')
+    .select('id, telegram_id, username, photo_url, role, deactivated_at, first_name, last_name')
     .eq('id', body.studentId)
     .maybeSingle()
   if (error) throw error
@@ -846,7 +846,23 @@ export async function handleStudentUnlink(telegramUser, body = {}, deps = {}) {
       created_by: user.id,
       expires_at: claimExpiresAt,
     })
-  if (tokenError) throw tokenError
+  if (tokenError) {
+    const { error: rollbackError } = await supabaseClient
+      .from('users')
+      .update({
+        telegram_id: student.telegram_id,
+        username: student.username ?? null,
+        photo_url: student.photo_url ?? null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', student.id)
+      .eq('role', 'student')
+      .is('telegram_id', null)
+    if (rollbackError) {
+      console.error('Failed to roll back student unlink after claim token insert error:', rollbackError?.message || rollbackError)
+    }
+    throw tokenError
+  }
 
   const botUsername = (config.BOT_USERNAME || '').replace(/^@/, '')
   const claimLink = botUsername

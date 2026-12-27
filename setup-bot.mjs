@@ -52,7 +52,7 @@ async function setup() {
   console.log('  Username: @' + info.result.username)
   console.log('  ID:', info.result.id)
   console.log('  Supports inline:', info.result.supports_inline_queries)
-  console.log('\nBot is READY! Open https://t.me/tut0rspacebot to test.')
+  console.log(`\nBot is READY! Open https://t.me/${info.result.username} to test.`)
 }
 
 setup().catch(console.error)

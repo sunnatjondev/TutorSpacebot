@@ -25,17 +25,58 @@ export async function buildParentStatsMessage(supabase, parentUser, lang = 'uz')
       : "Hisobingizga hali farzand biriktirilmagan. Taklifnomani qabul qilish uchun ilovani oching."
   }
 
+  const childIds = Array.from(new Set(children.map((row) => row.student_id)))
+  const { data: memberships, error: memberError } = await supabase
+    .from('group_members')
+    .select('student_id, group_id, group:groups(id, center_id)')
+    .in('student_id', childIds)
+  if (memberError) throw memberError
+
+  const allowedGroupIdsByChildCenter = new Map()
+  const allAllowedGroupIds = new Set()
+  for (const relation of children) {
+    const key = `${relation.student_id}:${relation.center_id}`
+    const groupIds = (memberships || [])
+      .filter((row) => row.student_id === relation.student_id && row.group?.center_id === relation.center_id && row.group_id)
+      .map((row) => row.group_id)
+    const uniqueGroupIds = Array.from(new Set(groupIds))
+    allowedGroupIdsByChildCenter.set(key, new Set(uniqueGroupIds))
+    uniqueGroupIds.forEach((id) => allAllowedGroupIds.add(id))
+  }
+
+  let scopedSessions = []
+  if (allAllowedGroupIds.size > 0) {
+    const { data: sessions, error: sessionsError } = await supabase
+      .from('sessions')
+      .select('id, group_id')
+      .in('group_id', Array.from(allAllowedGroupIds))
+    if (sessionsError) throw sessionsError
+    scopedSessions = sessions || []
+  }
+
   let text = isRu ? '<b>Статистика детей</b>\n' : '<b>Farzandlar statistikasi</b>\n'
   for (const relation of children) {
     const student = relation.student || {}
     const name = [student.first_name, student.last_name].filter(Boolean).join(' ') || (isRu ? 'Ученик' : 'Oquvchi')
-    const { data: attendance, error } = await supabase
-      .from('attendance')
-      .select('present')
-      .eq('student_id', relation.student_id)
-    if (error) throw error
-    const total = attendance?.length || 0
-    const present = attendance?.filter((item) => item.present).length || 0
+    const key = `${relation.student_id}:${relation.center_id}`
+    const allowedGroupIds = allowedGroupIdsByChildCenter.get(key) || new Set()
+    const allowedSessionIds = scopedSessions
+      .filter((s) => allowedGroupIds.has(s.group_id) && s.id)
+      .map((s) => s.id)
+
+    let attendance = []
+    if (allowedSessionIds.length > 0) {
+      const { data, error } = await supabase
+        .from('attendance')
+        .select('present')
+        .eq('student_id', relation.student_id)
+        .in('session_id', allowedSessionIds)
+      if (error) throw error
+      attendance = data || []
+    }
+
+    const total = attendance.length
+    const present = attendance.filter((item) => item.present).length
     const pct = total > 0 ? Math.round((present / total) * 100) : 0
     text += isRu
       ? `\n<b>${escapeHtml(name)}</b>: посещаемость ${pct}% (${total} уроков)`
