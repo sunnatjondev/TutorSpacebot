@@ -7,6 +7,7 @@ import { autoCompleteExpiredSessions } from './services/sessionService.js'
 import { t } from './i18n.js'
 import { escapeHtml } from './helpers.js'
 import { getZonedParts, formatZonedTime } from './lib/time.js'
+import { shouldSkipNonCriticalNotification } from './lib/quietHours.js'
 
 const MAX_MEMORY_CLAIMS = 5000
 
@@ -64,6 +65,10 @@ export async function runPaymentAlerts(bot, supabase, claimNotification, now = n
   const alertDays = [1, 4, 7, 14, 21, 28]
   if (parts.hour !== 10 || !alertDays.includes(parts.day)) {
     return { skipped: true, reason: 'outside_schedule' }
+  }
+
+  if (shouldSkipNonCriticalNotification(now)) {
+    return { skipped: true, reason: 'quiet_hours' }
   }
 
   const { month, year, day } = parts
@@ -204,6 +209,7 @@ export function startCronJobs(bot, supabase) {
   startSafeInterval('Lesson reminder cron', async () => {
     try {
       const now = new Date()
+      if (shouldSkipNonCriticalNotification(now)) return
       const startWindow = new Date(now.getTime() + 45 * 60000)
       const endWindow = new Date(now.getTime() + 60 * 60000)
 

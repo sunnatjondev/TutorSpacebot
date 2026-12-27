@@ -1,5 +1,6 @@
 import { supabase, requireServiceSupabase } from '../db.js'
 import { config } from '../config.js'
+import { deriveSubscriptionAccess, isSubscriptionWritable } from '../lib/subscriptionAccess.js'
 
 const USAGE_PAGE_SIZE = 1000
 
@@ -189,10 +190,13 @@ export async function getCenterSubscriptionState(centerId, options = {}, deps = 
   if (!centerId) {
     return {
       active: false,
+      access: 'expired',
       status: 'expired',
       plan: null,
       startsAt: null,
       expiresAt: null,
+      graceEndsAt: null,
+      graceDaysLeft: 0,
       daysLeft: 0,
       autoRenew: false,
       limits: { maxTeachers: 0, maxGroups: 0, maxStudents: 0 },
@@ -224,10 +228,13 @@ export async function getCenterSubscriptionState(centerId, options = {}, deps = 
   if (!sub) {
     return {
       active: false,
+      access: 'expired',
       status: 'expired',
       plan: null,
       startsAt: null,
       expiresAt: null,
+      graceEndsAt: null,
+      graceDaysLeft: 0,
       daysLeft: 0,
       autoRenew: false,
       limits: { maxTeachers: 0, maxGroups: 0, maxStudents: 0 },
@@ -239,12 +246,19 @@ export async function getCenterSubscriptionState(centerId, options = {}, deps = 
   const now = new Date()
   const expiresAt = new Date(sub.expires_at)
   const isExpired = expiresAt <= now
+  const accessInfo = deriveSubscriptionAccess(expiresAt, now)
   // Compute effective status in memory only; persistence happens in crons/subscriptionReminder.js.
-  const status = isExpired && (sub.status === 'trial' || sub.status === 'active')
+  let status = isExpired && (sub.status === 'trial' || sub.status === 'active')
     ? 'expired'
     : sub.status
+  if (accessInfo.access === 'grace' && status !== 'cancelled') {
+    status = 'grace'
+  } else if (accessInfo.access === 'expired' && status !== 'cancelled') {
+    status = 'expired'
+  }
 
-  const active = status === 'trial' || status === 'active'
+  // Grace keeps the center writable for 3 days after expiry; reads stay allowed after that.
+  const active = isSubscriptionWritable(accessInfo.access) && sub.status !== 'cancelled'
   const daysLeft = isExpired ? 0 : Math.ceil((expiresAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
   const plan = sub.plan || null
 
@@ -252,10 +266,13 @@ export async function getCenterSubscriptionState(centerId, options = {}, deps = 
     id: sub.id,
     centerId: sub.center_id,
     active,
+    access: sub.status === 'cancelled' ? 'expired' : accessInfo.access,
     status,
     startsAt: sub.starts_at,
     expiresAt: sub.expires_at,
     expires_at: sub.expires_at,
+    graceEndsAt: accessInfo.graceEndsAt,
+    graceDaysLeft: accessInfo.access === 'grace' ? accessInfo.graceDaysLeft : 0,
     daysLeft,
     autoRenew: Boolean(sub.auto_renew),
     auto_renew: Boolean(sub.auto_renew),
@@ -279,9 +296,36 @@ export function sanitizeSubscriptionState(state) {
 
 export async function assertSubscriptionActive(centerId, deps = {}) {
   const state = await getCenterSubscriptionState(centerId, { includeUsage: false }, deps)
-  if (!state.active) {
+  if (!state.active || state.access === 'expired') {
     const err = new Error('subscription_expired')
     err.status = 402
+    err.code = 'SUBSCRIPTION_EXPIRED'
+    throw err
+  }
+  return state
+}
+
+export async function enforceSubscriptionWriteAccess(telegramUser, deps = {}) {
+  const db = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUserByTelegram = deps.getUserRowByTelegramId
+  requireService()
+
+  let user = null
+  if (typeof getUserByTelegram === 'function') {
+    user = await getUserByTelegram(telegramUser?.id)
+  } else {
+    const { getUserRowByTelegramId } = await import('../db.js')
+    user = await getUserRowByTelegramId(telegramUser?.id, {}, { supabase: db, requireServiceSupabase: requireService })
+  }
+
+  if (!user?.center_id) return null
+
+  const state = await getCenterSubscriptionState(user.center_id, { includeUsage: false }, { ...deps, supabase: db })
+  if (state.access === 'expired' || !state.active) {
+    const err = new Error('subscription_expired')
+    err.status = 402
+    err.code = 'SUBSCRIPTION_EXPIRED'
     throw err
   }
   return state

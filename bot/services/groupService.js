@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { supabase, requireServiceSupabase, requireUserRow, requireCenterId, requireGroupOwner, requireSessionOwner, requireGroupMember } from '../db.js'
+import { supabase, requireServiceSupabase, requireUserRow, requireCenterId, requireGroupOwner, requireSessionOwner, requireGroupMember, requireStudentManagedByUser, requireStaff } from '../db.js'
 import { normalizeOptionalText, getCurrentPeriod, generateInviteToken, buildStudentName } from '../helpers.js'
 import { config } from '../config.js'
 import { sendBotMessage } from '../bot.js'
@@ -707,6 +707,135 @@ export async function handleStudentRate(telegramUser, body, deps = {}) {
   }
 
   return { ok: true }
+}
+
+export async function handleStudentClaimConflictCheck(telegramUser, body = {}, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
+  const checkManaged = deps.requireStudentManagedByUser || requireStudentManagedByUser
+
+  requireService()
+  const user = await getUser(telegramUser)
+  requireStaff(user)
+  await checkManaged(user, body.studentId, deps)
+
+  const { data: student, error } = await supabaseClient
+    .from('users')
+    .select('id, telegram_id, role, deactivated_at, first_name, last_name')
+    .eq('id', body.studentId)
+    .maybeSingle()
+  if (error) throw error
+  if (!student || student.role !== 'student') {
+    const err = new Error('Student not found')
+    err.status = 404
+    throw err
+  }
+
+  const reasons = []
+  if (student.deactivated_at) reasons.push('deactivated')
+  if (student.telegram_id != null) reasons.push('already_linked')
+
+  if (body.telegramId) {
+    const { data: existing, error: existingErr } = await supabaseClient
+      .from('users')
+      .select('id, role, telegram_id, deactivated_at')
+      .eq('telegram_id', body.telegramId)
+      .maybeSingle()
+    if (existingErr) throw existingErr
+    if (existing && existing.id !== student.id) reasons.push('telegram_taken')
+  }
+
+  return {
+    ok: true,
+    conflict: reasons.length > 0,
+    reasons,
+    student: {
+      id: student.id,
+      telegram_id: student.telegram_id,
+      linked: student.telegram_id != null,
+    },
+  }
+}
+
+export async function handleStudentUnlink(telegramUser, body = {}, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
+  const checkManaged = deps.requireStudentManagedByUser || requireStudentManagedByUser
+
+  requireService()
+  const user = await getUser(telegramUser)
+  requireStaff(user)
+  const centerId = requireCenterId(user)
+  await checkManaged(user, body.studentId, deps)
+
+  const { data: student, error } = await supabaseClient
+    .from('users')
+    .select('id, telegram_id, role, deactivated_at, first_name, last_name')
+    .eq('id', body.studentId)
+    .maybeSingle()
+  if (error) throw error
+  if (!student || student.role !== 'student') {
+    const err = new Error('Student not found')
+    err.status = 404
+    throw err
+  }
+  if (student.deactivated_at) {
+    const err = new Error('Cannot unlink a deactivated student')
+    err.status = 409
+    throw err
+  }
+
+  const { data: updated, error: updateError } = await supabaseClient
+    .from('users')
+    .update({
+      telegram_id: null,
+      username: null,
+      photo_url: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', student.id)
+    .eq('role', 'student')
+    .select('id, telegram_id, first_name, last_name, role')
+    .maybeSingle()
+  if (updateError) throw updateError
+  if (!updated) {
+    const err = new Error('Failed to unlink student')
+    err.status = 409
+    throw err
+  }
+
+  const claimToken = randomBytes(24).toString('base64url')
+  const claimExpiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString()
+  const { error: tokenError } = await supabaseClient
+    .from('student_claim_tokens')
+    .insert({
+      token: claimToken,
+      student_id: student.id,
+      center_id: centerId,
+      created_by: user.id,
+      expires_at: claimExpiresAt,
+    })
+  if (tokenError) throw tokenError
+
+  const botUsername = (config.BOT_USERNAME || '').replace(/^@/, '')
+  const claimLink = botUsername
+    ? `https://t.me/${botUsername}?start=claim_${claimToken}`
+    : null
+
+  return {
+    ok: true,
+    unlinked: true,
+    student: {
+      id: updated.id,
+      telegram_id: null,
+      name: buildStudentName(updated.first_name, updated.last_name),
+    },
+    claimToken,
+    claimExpiresAt,
+    claimLink,
+  }
 }
 
 // ─── Session API ───────────────────────────────────────────

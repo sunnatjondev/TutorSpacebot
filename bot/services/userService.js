@@ -9,6 +9,7 @@ export async function handleUserSettings(telegramUser, body) {
   const payload = {}
   if (typeof body.lesson_reminders_enabled === 'boolean') payload.lesson_reminders_enabled = body.lesson_reminders_enabled
   if (typeof body.payment_alerts_enabled === 'boolean') payload.payment_alerts_enabled = body.payment_alerts_enabled
+  if (typeof body.post_lesson_enabled === 'boolean') payload.post_lesson_enabled = body.post_lesson_enabled
 
   if (Object.keys(payload).length) {
     const { error } = await supabase.from('users').update(payload).eq('id', user.id)

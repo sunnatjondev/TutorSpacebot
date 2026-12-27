@@ -137,6 +137,10 @@ function enrichRow(table, row, tables, selectStr) {
       return aCopy
     })
   }
+  if (table === 'attendance' && selectStr.includes('student:users')) {
+    const student = (tables.users || []).find((u) => u.id === row.student_id) || null
+    copy.student = student ? structuredClone(student) : null
+  }
   if (table === 'homework' && selectStr.includes('groups(')) {
     const grp = (tables.groups || []).find((g) => g.id === row.group_id) || null
     copy.groups = grp ? structuredClone(grp) : null

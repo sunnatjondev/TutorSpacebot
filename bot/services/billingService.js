@@ -81,6 +81,194 @@ export async function handlePaymentMarkPaid(telegramUser, body, deps = {}) {
   return { ok: true, alreadyPaid: false, paid_amount: updated.paid_amount, paid_at: updated.paid_at }
 }
 
+function paymentAccessError(user, payment) {
+  const sameCenter = Boolean(user.center_id && payment.group?.center_id === user.center_id)
+  const isSameCenterAdmin = user.role === 'admin' && sameCenter
+  const isSameCenterTeacher = user.role === 'teacher' && sameCenter && payment.teacher_id === user.id
+  if (!isSameCenterAdmin && !isSameCenterTeacher) {
+    const err = new Error('Unauthorized')
+    err.status = 403
+    throw err
+  }
+}
+
+function derivePaymentStatus(amount, paidAmount) {
+  const invoice = Math.max(Number(amount) || 0, 0)
+  const paid = Math.max(Number(paidAmount) || 0, 0)
+  if (paid <= 0) return 'unpaid'
+  if (paid >= invoice && invoice > 0) return 'paid'
+  return 'partial'
+}
+
+export async function handlePaymentRecord(telegramUser, body, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
+  requireService()
+  const user = await getUser(telegramUser)
+
+  if (user.role !== 'admin' && user.role !== 'teacher') {
+    const err = new Error('Forbidden: Staff access required')
+    err.status = 403
+    throw err
+  }
+
+  const { data: payment, error: lookupError } = await supabaseClient
+    .from('payments')
+    .select('id, teacher_id, group_id, amount, paid_amount, status, paid_at, group:groups(center_id)')
+    .eq('id', body.paymentId)
+    .maybeSingle()
+
+  if (lookupError) throw lookupError
+  if (!payment) {
+    const err = new Error('Payment not found')
+    err.status = 404
+    throw err
+  }
+
+  paymentAccessError(user, payment)
+
+  if (payment.status === 'paid') {
+    return {
+      ok: true,
+      alreadyPaid: true,
+      paid_amount: payment.paid_amount,
+      status: 'paid',
+      paid_at: payment.paid_at || null,
+    }
+  }
+
+  const invoiceAmount = Math.max(Number(payment.amount) || 0, 0)
+  const currentPaid = Math.max(Number(payment.paid_amount) || 0, 0)
+  const remaining = Math.max(invoiceAmount - currentPaid, 0)
+  const increment = body.amount === undefined || body.amount === null
+    ? remaining
+    : Math.round(Number(body.amount))
+
+  if (!Number.isFinite(increment) || increment <= 0) {
+    const err = new Error('amount must be > 0')
+    err.status = 400
+    throw err
+  }
+  if (increment > remaining) {
+    const err = new Error('amount exceeds remaining balance')
+    err.status = 400
+    err.code = 'PAYMENT_AMOUNT_EXCEEDS_BALANCE'
+    throw err
+  }
+
+  const nextPaid = currentPaid + increment
+  const nextStatus = derivePaymentStatus(invoiceAmount, nextPaid)
+  const paidAt = nextStatus === 'paid' ? new Date().toISOString() : (payment.paid_at || null)
+
+  const { data: updated, error } = await supabaseClient
+    .from('payments')
+    .update({
+      status: nextStatus,
+      paid_amount: nextPaid,
+      method: body.method || payment.method || 'cash',
+      note: body.note !== undefined && body.note !== null ? body.note : (payment.note || ''),
+      paid_at: paidAt,
+      voided_at: null,
+      void_reason: null,
+      voided_by: null,
+    })
+    .eq('id', body.paymentId)
+    .eq('paid_amount', currentPaid)
+    .neq('status', 'paid')
+    .select('id, status, paid_amount, paid_at')
+    .maybeSingle()
+
+  if (error) throw error
+  if (!updated) {
+    const err = new Error('Payment was updated concurrently; retry')
+    err.status = 409
+    err.code = 'PAYMENT_CONFLICT'
+    throw err
+  }
+
+  return {
+    ok: true,
+    alreadyPaid: false,
+    status: updated.status,
+    paid_amount: updated.paid_amount,
+    paid_at: updated.paid_at,
+  }
+}
+
+export async function handlePaymentVoid(telegramUser, body, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
+  requireService()
+  const user = await getUser(telegramUser)
+
+  if (user.role !== 'admin' && user.role !== 'teacher') {
+    const err = new Error('Forbidden: Staff access required')
+    err.status = 403
+    throw err
+  }
+
+  const reason = typeof body.reason === 'string' ? body.reason.trim() : ''
+  if (reason.length < 3) {
+    const err = new Error('reason is required to void a payment')
+    err.status = 400
+    err.code = 'VOID_REASON_REQUIRED'
+    throw err
+  }
+
+  const { data: payment, error: lookupError } = await supabaseClient
+    .from('payments')
+    .select('id, teacher_id, group_id, amount, paid_amount, status, paid_at, group:groups(center_id)')
+    .eq('id', body.paymentId)
+    .maybeSingle()
+
+  if (lookupError) throw lookupError
+  if (!payment) {
+    const err = new Error('Payment not found')
+    err.status = 404
+    throw err
+  }
+
+  paymentAccessError(user, payment)
+
+  const currentPaid = Math.max(Number(payment.paid_amount) || 0, 0)
+  if (payment.status === 'unpaid' && currentPaid <= 0) {
+    const err = new Error('Payment has no recorded amount to void')
+    err.status = 409
+    err.code = 'PAYMENT_NOT_VOIDABLE'
+    throw err
+  }
+
+  const { data: updated, error } = await supabaseClient
+    .from('payments')
+    .update({
+      status: 'unpaid',
+      paid_amount: 0,
+      paid_at: null,
+      voided_at: new Date().toISOString(),
+      void_reason: reason.slice(0, 500),
+      voided_by: user.id,
+    })
+    .eq('id', body.paymentId)
+    .in('status', ['paid', 'partial'])
+    .select('id, status, paid_amount, voided_at, void_reason')
+    .maybeSingle()
+
+  if (error) throw error
+  if (!updated) {
+    const err = new Error('Payment cannot be voided')
+    err.status = 409
+    throw err
+  }
+
+  return {
+    ok: true,
+    payment: updated,
+    voided: true,
+  }
+}
+
 export async function handlePaymentCreate(telegramUser, body, deps = {}) {
   const db = deps.supabase || supabase
   const requireService = deps.requireServiceSupabase || requireServiceSupabase

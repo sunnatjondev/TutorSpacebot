@@ -31,7 +31,7 @@ export async function getUserRowByTelegramId(telegramId, options = {}, deps = {}
 
   let query = db
     .from('users')
-    .select('id, role, center_id, first_name, last_name, username, photo_url, telegram_id, language, lesson_reminders_enabled, payment_alerts_enabled, salary_type, salary_rate, awaiting_receipt_tx_id, deactivated_at')
+    .select('id, role, center_id, first_name, last_name, username, photo_url, telegram_id, language, lesson_reminders_enabled, payment_alerts_enabled, post_lesson_enabled, salary_type, salary_rate, awaiting_receipt_tx_id, deactivated_at')
     .eq('telegram_id', telegramId)
 
   if (!includeDeactivated) {
@@ -104,7 +104,7 @@ export async function upsertTrustedTelegramUser(telegramUser, overrides = {}, de
   const { data, error } = await db
     .from('users')
     .upsert(payload, { onConflict: 'telegram_id', ignoreDuplicates: false })
-    .select('id, telegram_id, role, center_id, first_name, last_name, username, photo_url, language, lesson_reminders_enabled, payment_alerts_enabled, salary_type, salary_rate, awaiting_receipt_tx_id, deactivated_at')
+    .select('id, telegram_id, role, center_id, first_name, last_name, username, photo_url, language, lesson_reminders_enabled, payment_alerts_enabled, post_lesson_enabled, salary_type, salary_rate, awaiting_receipt_tx_id, deactivated_at')
     .single()
 
   if (error) throw error

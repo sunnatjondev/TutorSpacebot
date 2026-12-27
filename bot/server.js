@@ -4,6 +4,9 @@ import { verifyTelegramInitData } from './auth.js'
 import { checkIpRateLimit, checkRateLimit } from './rateLimiter.js'
 import { validate, validationSchemas } from './validation.js'
 import { getUrlOrigin } from './helpers.js'
+import { hasSupabase } from './config.js'
+import { isMutatingApiRoute } from './lib/subscriptionAccess.js'
+import { enforceSubscriptionWriteAccess } from './services/subscriptionService.js'
 import * as authService from './services/authService.js'
 import * as groupService from './services/groupService.js'
 import * as sessionService from './services/sessionService.js'
@@ -58,12 +61,16 @@ const apiRoutes = {
   '/api/students/create': groupService.handleStudentCreate,
   '/api/students/remove': groupService.handleStudentRemove,
   '/api/students/rate': groupService.handleStudentRate,
+  '/api/students/unlink': groupService.handleStudentUnlink,
+  '/api/students/claim/conflict-check': groupService.handleStudentClaimConflictCheck,
 
   '/api/sessions/create': sessionService.handleSessionCreate,
   '/api/sessions/update': sessionService.handleSessionUpdate,
   '/api/sessions/delete': sessionService.handleSessionDelete,
 
   '/api/payments/mark-paid': billingService.handlePaymentMarkPaid,
+  '/api/payments/record': billingService.handlePaymentRecord,
+  '/api/payments/void': billingService.handlePaymentVoid,
   '/api/payments/create': billingService.handlePaymentCreate,
 
   '/api/student/dashboard': studentService.handleStudentDashboard,
@@ -201,6 +208,8 @@ export function createApiServer(options = {}) {
   const verifyInitData = options.verifyInitData || verifyTelegramInitData
   const checkUserRate = options.checkRateLimit || checkRateLimit
   const checkIpRate = options.checkIpRateLimit || checkIpRateLimit
+  const enforceWriteAccess = options.enforceWriteAccess
+    || ((!options.routes && hasSupabase) ? enforceSubscriptionWriteAccess : null)
 
   const server = createServer(async (req, res) => {
     const corsOrigin = getCorsOrigin(req.headers.origin)
@@ -257,6 +266,10 @@ export function createApiServer(options = {}) {
       if (!checkUserRate(telegramUser.id, url.pathname)) {
         sendJson(res, 429, { ok: false, error: 'Too many requests. Please slow down.' }, corsOrigin)
         return
+      }
+
+      if (typeof enforceWriteAccess === 'function' && isMutatingApiRoute(url.pathname)) {
+        await enforceWriteAccess(telegramUser, body)
       }
 
       const schema = validationSchemas[url.pathname]

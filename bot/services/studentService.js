@@ -510,6 +510,13 @@ export async function handleStudentHomeworkDone(telegramUser, body = {}, deps = 
   requireService()
   const user = await getUser(telegramUser)
 
+  if (user.role === 'parent') {
+    const err = new Error('Forbidden: parents have read-only homework access')
+    err.status = 403
+    err.code = 'PARENT_HOMEWORK_READ_ONLY'
+    throw err
+  }
+
   if (!body?.submissionId) {
     const err = new Error('submissionId is required')
     err.status = 400

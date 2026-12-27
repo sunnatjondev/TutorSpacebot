@@ -13,6 +13,7 @@ Canonical clean-database deployment order (run sequentially in Supabase SQL Edit
 9. `migrations/09_referrals_and_payments_unique.sql` — canonical `referrals` table with RLS, deduplication of `payments`, and `UNIQUE (student_id, group_id, period_month, period_year)` constraint.
 10. `migrations/10_transactional_rpcs.sql` — `service_role`-only transactional PL/pgSQL RPC functions (`approve_p2p_payment`, `create_center_with_trial`, `create_manual_student_with_enrollments`).
 11. `migrations/11_security_and_integrity_hardening.sql` — `center_id`-scoped parent and `student_badges` RLS, legacy policy cleanup, `SET search_path = public` + restricted `EXECUTE` on `SECURITY DEFINER` helpers, `group_payment_summary` (`security_invoker = true` + `period_year`), `salary_payouts` `UNIQUE(center_id, teacher_id, period_month, period_year)`, `BIGINT` alignment, `payments.paid_amount`, `CHECK`/non-null guards, and hardened RPCs.
-12. `migrations/add_indexes.sql` — optional performance indexes and verification queries.
+12. `migrations/12_phase3a_backend_gaps.sql` — `sessions.status` includes `pending_review`, payment void/audit columns (`voided_at`, `void_reason`, `voided_by`), and `users.post_lesson_enabled` default `FALSE`.
+13. `migrations/add_indexes.sql` — optional performance indexes and verification queries.
 
 `legacy/` retains historical one-off patches and duplicate variants (`REAL_DATA_MIGRATION.sql`, `SCHEMA_FIX_PATCH.sql`, `ROLLBACK_RLS.sql`, `SECURE_RLS_MIGRATION_*.sql`, etc.) for archival reference only. Do **not** run files from `legacy/` on new installations.

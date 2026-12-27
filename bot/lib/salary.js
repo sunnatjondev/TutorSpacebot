@@ -29,7 +29,10 @@ export async function calculateTeacherMonthlySalary(supabaseClient, { teacher, y
 
   const groupIds = (groups || []).map((g) => g.id)
   let lessonsCount = 0
+  let pendingReviewLessonsCount = 0
   let totalRevenue = 0
+  let pendingRevenue = 0
+  let unpaidInvoiceCount = 0
 
   if (groupIds.length > 0) {
     const { count, error: sessionsError } = await supabaseClient
@@ -43,20 +46,43 @@ export async function calculateTeacherMonthlySalary(supabaseClient, { teacher, y
     if (sessionsError) throw sessionsError
     lessonsCount = count || 0
 
+    const { count: pendingReviewCount, error: pendingReviewError } = await supabaseClient
+      .from('sessions')
+      .select('id', { count: 'exact', head: true })
+      .in('group_id', groupIds)
+      .eq('status', 'pending_review')
+      .gte('scheduled_at', monthStart)
+      .lte('scheduled_at', monthEnd)
+
+    if (pendingReviewError) throw pendingReviewError
+    pendingReviewLessonsCount = pendingReviewCount || 0
+
     const { data: payments, error: paymentsError } = await supabaseClient
       .from('payments')
       .select('amount, paid_amount, status')
       .in('group_id', groupIds)
-      .in('status', ['paid', 'partial'])
       .eq('period_month', month)
       .eq('period_year', year)
 
     if (paymentsError) throw paymentsError
-    totalRevenue = (payments || []).reduce((sum, p) => {
-      if (p.status === 'paid') return sum + (Number(p.amount) || 0)
-      const partialPaid = Number(p.paid_amount) || 0
-      return sum + Math.min(Math.max(partialPaid, 0), Number(p.amount) || 0)
-    }, 0)
+    for (const p of payments || []) {
+      const amount = Number(p.amount) || 0
+      if (p.status === 'paid') {
+        totalRevenue += amount
+        continue
+      }
+      if (p.status === 'partial') {
+        const partialPaid = Math.min(Math.max(Number(p.paid_amount) || 0, 0), amount)
+        totalRevenue += partialPaid
+        pendingRevenue += Math.max(amount - partialPaid, 0)
+        unpaidInvoiceCount += 1
+        continue
+      }
+      if (p.status === 'unpaid') {
+        pendingRevenue += Math.max(amount, 0)
+        unpaidInvoiceCount += 1
+      }
+    }
   }
 
   const salaryType = teacher.salary_type === 'percent' ? 'percent' : 'fixed'
@@ -67,13 +93,22 @@ export async function calculateTeacherMonthlySalary(supabaseClient, { teacher, y
     lessonsCount,
     totalRevenue,
   })
+  const earnedNow = calculatedAmount
+  const pendingPotential = salaryType === 'percent'
+    ? computeSalaryAmount({ salaryType, salaryRate, lessonsCount: 0, totalRevenue: pendingRevenue })
+    : computeSalaryAmount({ salaryType, salaryRate, lessonsCount: pendingReviewLessonsCount, totalRevenue: 0 })
 
   return {
     groups: groups || [],
     salaryType,
     salaryRate,
     lessonsCount,
+    pendingReviewLessonsCount,
     totalRevenue,
+    pendingRevenue,
     calculatedAmount,
+    earnedNow,
+    pendingPotential,
+    unpaidInvoiceCount,
   }
 }

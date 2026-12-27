@@ -1,20 +1,25 @@
 import { t } from '../i18n.js'
 import { config } from '../config.js'
+import { shouldSkipNonCriticalNotification } from '../lib/quietHours.js'
 
 export async function runPostLessonNotification(bot, supabase, claimNotification, now = new Date()) {
   try {
+    if (shouldSkipNonCriticalNotification(now)) {
+      return { skipped: true, reason: 'quiet_hours' }
+    }
+
     const { data: sessions, error } = await supabase
       .from('sessions')
       .select(`
         id, scheduled_at, duration_min, status,
         group:groups (
           id, name,
-          teacher:users!groups_teacher_id_fkey(telegram_id, language),
+          teacher:users!groups_teacher_id_fkey(telegram_id, language, post_lesson_enabled),
           group_members(count)
         ),
         attendance(id)
       `)
-      .in('status', ['upcoming', 'ongoing', 'done'])
+      .in('status', ['upcoming', 'ongoing', 'pending_review', 'done'])
       .gte('scheduled_at', new Date(now.getTime() - 24 * 60 * 60000).toISOString())
 
     if (error) throw error
@@ -32,6 +37,8 @@ export async function runPostLessonNotification(bot, supabase, claimNotification
 
       const teacher = session.group?.teacher
       if (!teacher?.telegram_id || !bot) continue
+      // Spec default is OFF: only send when the teacher explicitly opted in.
+      if (teacher.post_lesson_enabled !== true) continue
 
       const claimed = await claimNotification('post_lesson', session.id, teacher.telegram_id)
       if (!claimed) continue
@@ -48,4 +55,3 @@ export async function runPostLessonNotification(bot, supabase, claimNotification
     console.error('Post-lesson notification error:', error.message)
   }
 }
-

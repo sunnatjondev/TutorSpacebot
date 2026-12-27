@@ -1,5 +1,7 @@
 import { t } from '../i18n.js'
 import { getZonedParts, getDaysInMonth, clampBillingDay } from '../lib/time.js'
+import { deriveSubscriptionAccess, isSubscriptionWritable } from '../lib/subscriptionAccess.js'
+import { shouldSkipNonCriticalNotification } from '../lib/quietHours.js'
 
 export async function runAutoBilling(bot, supabase, claimNotification, now = new Date()) {
   try {
@@ -40,12 +42,11 @@ export async function runAutoBilling(bot, supabase, claimNotification, now = new
         .in('center_id', centerIds)
       if (subsErr) throw subsErr
       for (const sub of subs || []) {
-        if (
-          (sub.status === 'active' || sub.status === 'trial') &&
-          sub.expires_at &&
-          new Date(sub.expires_at) > now
-        ) {
-          activeCenterIds.add(sub.center_id)
+        if (sub.status !== 'cancelled' && sub.expires_at) {
+          const access = deriveSubscriptionAccess(sub.expires_at, now).access
+          if (isSubscriptionWritable(access)) {
+            activeCenterIds.add(sub.center_id)
+          }
         }
       }
     }
@@ -94,7 +95,7 @@ export async function runAutoBilling(bot, supabase, claimNotification, now = new
           }
 
           // Notify student — pass numeric telegram_id (BIGINT), never UUID student.id
-          if (student.telegram_id && bot) {
+          if (student.telegram_id && bot && !shouldSkipNonCriticalNotification(now)) {
             const claimed = await claimNotification(
               'auto_bill_create',
               `${group.id}_${currentMonth}_${currentYear}`,
@@ -127,7 +128,7 @@ export async function runAutoBilling(bot, supabase, claimNotification, now = new
 
                 for (const p of parents) {
                   const parentUser = p.parent
-                  if (parentUser?.telegram_id) {
+                  if (parentUser?.telegram_id && !shouldSkipNonCriticalNotification(now)) {
                     try {
                       const claimedParent = await claimNotification(
                         'parent_payment_alert',

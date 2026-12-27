@@ -19,6 +19,7 @@ MIGRATIONS=(
   "sql/migrations/09_referrals_and_payments_unique.sql"
   "sql/migrations/10_transactional_rpcs.sql"
   "sql/migrations/11_security_and_integrity_hardening.sql"
+  "sql/migrations/12_phase3a_backend_gaps.sql"
   "sql/migrations/add_indexes.sql"
 )
 
@@ -182,6 +183,27 @@ BEGIN
      OR has_function_privilege('authenticated', 'public.create_manual_student_with_enrollments(uuid,uuid,boolean,text,text,text,uuid[],bigint,int,int,text,timestamptz)', 'EXECUTE')
      OR NOT has_function_privilege('service_role', 'public.create_manual_student_with_enrollments(uuid,uuid,boolean,text,text,text,uuid[],bigint,int,int,text,timestamptz)', 'EXECUTE') THEN
     RAISE EXCEPTION 'create_manual_student_with_enrollments privileges are incorrect';
+  END IF;
+
+  -- 9. Migration 12: pending_review, void audit columns, post_lesson default OFF
+  SELECT COUNT(*) INTO v_count FROM pg_constraint
+  WHERE conname = 'sessions_status_check'
+    AND conrelid = 'public.sessions'::regclass
+    AND pg_get_constraintdef(oid) LIKE '%pending_review%';
+  IF v_count <> 1 THEN
+    RAISE EXCEPTION 'sessions_status_check missing pending_review';
+  END IF;
+
+  SELECT COUNT(*) INTO v_count FROM information_schema.columns
+  WHERE table_schema = 'public'
+    AND (
+      (table_name = 'payments' AND column_name = 'voided_at')
+      OR (table_name = 'payments' AND column_name = 'void_reason')
+      OR (table_name = 'payments' AND column_name = 'voided_by')
+      OR (table_name = 'users' AND column_name = 'post_lesson_enabled' AND column_default ILIKE '%false%')
+    );
+  IF v_count <> 4 THEN
+    RAISE EXCEPTION 'Migration 12 column check failed (matched %/4)', v_count;
   END IF;
 
   RAISE NOTICE 'ALL MIGRATION 11 STATIC ASSERTIONS PASSED';

@@ -1,7 +1,11 @@
 import { t } from '../i18n.js'
+import { shouldSkipNonCriticalNotification } from '../lib/quietHours.js'
 
 export async function runHwDeadlineReminder(bot, supabase, claimNotification, now = new Date()) {
   try {
+    if (shouldSkipNonCriticalNotification(now)) {
+      return { skipped: true, reason: 'quiet_hours' }
+    }
     const startWindow = new Date(now.getTime() + 12 * 3600000)
     const endWindow = new Date(now.getTime() + 24 * 3600000)
 

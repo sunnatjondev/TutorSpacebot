@@ -143,7 +143,10 @@ export const validationSchemas = {
   }),
   '/api/teacher/analytics': z.object({}),
   '/api/teacher/export': z.object({
-    type: z.enum(['payments', 'students']).optional(),
+    type: z.enum(['payments', 'students', 'attendance']).optional(),
+    month: monthSchema.optional(),
+    year: yearSchema.optional(),
+    groupId: strictUuid.optional(),
   }),
   '/api/teacher/my-salary': z.object({
     month: monthSchema.optional(),
@@ -222,6 +225,13 @@ export const validationSchemas = {
     studentId: strictUuid,
     amount: positiveNumber,
   }),
+  '/api/students/unlink': z.object({
+    studentId: strictUuid,
+  }),
+  '/api/students/claim/conflict-check': z.object({
+    studentId: strictUuid,
+    telegramId: finiteNumber.pipe(z.number().int().positive()).optional(),
+  }),
 
   '/api/sessions/create': z.object({
     groupId: strictUuid,
@@ -230,7 +240,7 @@ export const validationSchemas = {
   }),
   '/api/sessions/update': z.object({
     sessionId: strictUuid,
-    status: z.enum(['upcoming', 'ongoing', 'done', 'cancelled']).optional(),
+    status: z.enum(['upcoming', 'ongoing', 'pending_review', 'done', 'cancelled']).optional(),
     notes: z.string().max(2000).nullable().optional(),
   }),
   '/api/sessions/delete': z.object({
@@ -241,6 +251,16 @@ export const validationSchemas = {
     paymentId: strictUuid,
     method: z.enum(['cash', 'card', 'transfer']).optional(),
     note: z.string().max(500).nullable().optional(),
+  }),
+  '/api/payments/record': z.object({
+    paymentId: strictUuid,
+    amount: positiveNumber.optional(),
+    method: z.enum(['cash', 'card', 'transfer']).optional(),
+    note: z.string().max(500).nullable().optional(),
+  }),
+  '/api/payments/void': z.object({
+    paymentId: strictUuid,
+    reason: z.string().trim().min(3).max(500),
   }),
   '/api/payments/create': z.object({
     studentId: strictUuid,
@@ -298,6 +318,7 @@ export const validationSchemas = {
   '/api/user/settings': z.object({
     lesson_reminders_enabled: strictBoolean.optional(),
     payment_alerts_enabled: strictBoolean.optional(),
+    post_lesson_enabled: strictBoolean.optional(),
   }),
   '/api/user/delete': z.object({
     transferOwnerId: strictUuid.nullable().optional(),

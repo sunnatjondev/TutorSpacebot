@@ -118,10 +118,10 @@ export async function autoCompleteExpiredSessions(supabaseClient = supabase) {
     if (doneIds.length > 0) {
       const { error } = await supabaseClient
         .from('sessions')
-        .update({ status: 'done' })
+        .update({ status: 'pending_review' })
         .in('id', doneIds)
         .in('status', ['upcoming', 'ongoing'])
-      if (error) console.error('autoCompleteExpiredSessions done update error:', error.message)
+      if (error) console.error('autoCompleteExpiredSessions pending_review update error:', error.message)
     }
 
     if (ongoingIds.length > 0) {

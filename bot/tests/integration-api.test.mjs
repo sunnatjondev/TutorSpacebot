@@ -270,8 +270,10 @@ describe('Real Service API Guards, Salary, Billing & RPCs', () => {
       supabase: fakeDb,
       requireServiceSupabase: noop,
     })
-    assert.equal(subState.status, 'expired')
-    assert.equal(subState.active, false)
+    // 1 day after expiry is still inside the 3-day grace window.
+    assert.equal(subState.status, 'grace')
+    assert.equal(subState.access, 'grace')
+    assert.equal(subState.active, true)
     assert.equal(fakeDb.tables.subscriptions[0].status, 'active')
     assert.equal(fakeDb.queries.some((q) => q.table === 'subscriptions' && q.op === 'update'), false)
 

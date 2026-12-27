@@ -10,6 +10,7 @@ import { escapeHtml, buildTelegramUserPayload, getCurrentPeriod } from './helper
 import { t } from './i18n.js'
 import { getZonedDayBounds, addCalendarDays, zonedDateTimeToUtc, formatZonedTime, formatZonedDate } from './lib/time.js'
 import { canActOnBillingTransaction, evaluateTeacherInviteAcceptance } from './lib/securityPolicies.js'
+import { buildParentScheduleMessage, buildParentStatsMessage } from './services/botCommandService.js'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const INVITE_TOKEN_RE = /^[A-Za-z0-9_-]{8,128}$/
@@ -607,6 +608,11 @@ bot.onText(/^\/stats(?:@\w+)?(?:\s|$)/, async (msg) => {
     return bot.sendMessage(msg.chat.id, text, { parse_mode: 'HTML' })
   }
 
+  if (user.role === 'parent') {
+    const text = await buildParentStatsMessage(supabase, user, lang)
+    return bot.sendMessage(msg.chat.id, text, { parse_mode: 'HTML' })
+  }
+
   const { data: attendance } = await supabase.from('attendance').select('present').eq('student_id', user.id)
   const total = attendance?.length || 0
   const present = attendance?.filter((item) => item.present).length || 0
@@ -703,6 +709,18 @@ bot.onText(/^\/(schedule|jadval|raspisanie|darslar)(?:@\w+)?(?:\s|$)/, async (ms
         parse_mode: 'HTML',
         reply_markup: {
           inline_keyboard: [[{ text: isRu ? '📱 Открыть расписание в приложении' : '📱 Ilovada jadvalni ochish', web_app: { url: WEBAPP_URL } }]],
+        },
+      })
+    } else if (user.role === 'parent') {
+      const text = await buildParentScheduleMessage(supabase, user, lang, {
+        todayStart,
+        todayEnd,
+        weekEnd,
+      })
+      return bot.sendMessage(msg.chat.id, text, {
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[{ text: isRu ? '📱 Открыть расписание' : '📱 Jadvalni ochish', web_app: { url: WEBAPP_URL } }]],
         },
       })
     } else {
