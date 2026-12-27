@@ -718,6 +718,7 @@ export async function handleStudentClaimConflictCheck(telegramUser, body = {}, d
   requireService()
   const user = await getUser(telegramUser)
   requireStaff(user)
+  const centerId = requireCenterId(user)
   await checkManaged(user, body.studentId, deps)
 
   const { data: student, error } = await supabaseClient
@@ -736,14 +737,26 @@ export async function handleStudentClaimConflictCheck(telegramUser, body = {}, d
   if (student.deactivated_at) reasons.push('deactivated')
   if (student.telegram_id != null) reasons.push('already_linked')
 
+  // Only check conflicts inside the caller's own center to prevent cross-center telegramId enumeration.
   if (body.telegramId) {
     const { data: existing, error: existingErr } = await supabaseClient
       .from('users')
-      .select('id, role, telegram_id, deactivated_at')
+      .select('id, role, center_id, telegram_id, deactivated_at')
       .eq('telegram_id', body.telegramId)
       .maybeSingle()
     if (existingErr) throw existingErr
-    if (existing && existing.id !== student.id) reasons.push('telegram_taken')
+    if (existing && existing.id !== student.id) {
+      let inSameCenter = existing.center_id === centerId
+      if (!inSameCenter) {
+        const { data: existingMemberships, error: memErr } = await supabaseClient
+          .from('group_members')
+          .select('group:groups!inner(center_id)')
+          .eq('student_id', existing.id)
+        if (memErr) throw memErr
+        inSameCenter = (existingMemberships || []).some((m) => m.group?.center_id === centerId)
+      }
+      if (inSameCenter) reasons.push('telegram_taken')
+    }
   }
 
   return {
@@ -752,7 +765,6 @@ export async function handleStudentClaimConflictCheck(telegramUser, body = {}, d
     reasons,
     student: {
       id: student.id,
-      telegram_id: student.telegram_id,
       linked: student.telegram_id != null,
     },
   }
@@ -787,6 +799,22 @@ export async function handleStudentUnlink(telegramUser, body = {}, deps = {}) {
     throw err
   }
 
+  // Prevent locking a student out of another center when unlinking their shared users row.
+  const { data: memberships, error: memErr } = await supabaseClient
+    .from('group_members')
+    .select('group:groups!inner(id, center_id)')
+    .eq('student_id', student.id)
+  if (memErr) throw memErr
+  const hasOtherCenterMembership = (memberships || []).some(
+    (m) => m.group?.center_id && m.group.center_id !== centerId
+  )
+  if (hasOtherCenterMembership) {
+    const err = new Error('Cannot unlink student account that is also enrolled in another center')
+    err.status = 409
+    err.code = 'STUDENT_LINKED_OTHER_CENTER'
+    throw err
+  }
+
   const { data: updated, error: updateError } = await supabaseClient
     .from('users')
     .update({
@@ -797,6 +825,7 @@ export async function handleStudentUnlink(telegramUser, body = {}, deps = {}) {
     })
     .eq('id', student.id)
     .eq('role', 'student')
+    .is('deactivated_at', null)
     .select('id, telegram_id, first_name, last_name, role')
     .maybeSingle()
   if (updateError) throw updateError

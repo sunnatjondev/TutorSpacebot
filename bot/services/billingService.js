@@ -115,7 +115,7 @@ export async function handlePaymentRecord(telegramUser, body, deps = {}) {
 
   const { data: payment, error: lookupError } = await supabaseClient
     .from('payments')
-    .select('id, teacher_id, group_id, amount, paid_amount, status, paid_at, group:groups(center_id)')
+    .select('id, teacher_id, group_id, amount, paid_amount, status, method, note, paid_at, group:groups(center_id)')
     .eq('id', body.paymentId)
     .maybeSingle()
 
@@ -251,6 +251,8 @@ export async function handlePaymentVoid(telegramUser, body, deps = {}) {
       voided_by: user.id,
     })
     .eq('id', body.paymentId)
+    .eq('status', payment.status)
+    .eq('paid_amount', currentPaid)
     .in('status', ['paid', 'partial'])
     .select('id, status, paid_amount, voided_at, void_reason')
     .maybeSingle()

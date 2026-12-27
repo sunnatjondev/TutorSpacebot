@@ -117,14 +117,39 @@ describe('Phase 3A backend gaps', () => {
       requireUserRow: async () => ({ id: TEACHER_A, role: 'teacher', center_id: CENTER_A }),
     }
 
-    const partial = await handlePaymentRecord({ id: 2 }, { paymentId: PAYMENT_1, amount: 100000, method: 'cash' }, teacherDeps)
+    const partial = await handlePaymentRecord({ id: 2 }, { paymentId: PAYMENT_1, amount: 100000, method: 'card', note: 'first installment' }, teacherDeps)
     assert.equal(partial.status, 'partial')
     assert.equal(partial.paid_amount, 100000)
     assert.equal(fakeDb.tables.payments.length, 1)
 
-    const full = await handlePaymentRecord({ id: 2 }, { paymentId: PAYMENT_1, amount: 200000, method: 'card' }, teacherDeps)
+    // Omitting method/note on second installment must preserve existing values
+    const full = await handlePaymentRecord({ id: 2 }, { paymentId: PAYMENT_1, amount: 200000 }, teacherDeps)
     assert.equal(full.status, 'paid')
     assert.equal(full.paid_amount, 300000)
+    assert.equal(fakeDb.tables.payments[0].method, 'card')
+    assert.equal(fakeDb.tables.payments[0].note, 'first installment')
+
+    // Stale CAS void (concurrent paid_amount change) must return 409 instead of wiping
+    const origFrom = fakeDb.from.bind(fakeDb)
+    fakeDb.from = (table) => {
+      const builder = origFrom(table)
+      if (table === 'payments') {
+        const origUpdate = builder.update.bind(builder)
+        builder.update = (payload) => {
+          fakeDb.tables.payments[0].status = 'partial'
+          fakeDb.tables.payments[0].paid_amount = 150000
+          return origUpdate(payload)
+        }
+      }
+      return builder
+    }
+    await assert.rejects(
+      () => handlePaymentVoid({ id: 2 }, { paymentId: PAYMENT_1, reason: 'stale race' }, teacherDeps),
+      (err) => err.status === 409
+    )
+    fakeDb.from = origFrom
+    fakeDb.tables.payments[0].status = 'paid'
+    fakeDb.tables.payments[0].paid_amount = 300000
 
     const voided = await handlePaymentVoid({ id: 2 }, { paymentId: PAYMENT_1, reason: 'entered by mistake' }, teacherDeps)
     assert.equal(voided.voided, true)
@@ -142,7 +167,10 @@ describe('Phase 3A backend gaps', () => {
     assert.equal(deriveSubscriptionAccess(expiresAt, new Date('2026-12-05T00:00:00.000Z')).access, 'expired')
 
     const fakeDb = createFakeSupabase({
-      users: [{ id: TEACHER_A, telegram_id: 22, role: 'teacher', center_id: CENTER_A }],
+      users: [
+        { id: TEACHER_A, telegram_id: 22, role: 'teacher', center_id: CENTER_A },
+        { id: STUDENT_1, telegram_id: 33, role: 'student', center_id: CENTER_A },
+      ],
       subscriptions: [{
         id: 'sub-a',
         center_id: CENTER_A,
@@ -171,6 +199,14 @@ describe('Phase 3A backend gaps', () => {
       (err) => err.status === 402
     )
 
+    // Non-staff user must NOT be blocked by another center's expired status on personal actions
+    const studentBypass = await enforceSubscriptionWriteAccess({ id: 33 }, {
+      supabase: fakeDb,
+      requireServiceSupabase: noop,
+      getUserRowByTelegramId: async () => fakeDb.tables.users[1],
+    })
+    assert.equal(studentBypass, null)
+
     fakeDb.tables.subscriptions[0].expires_at = new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString()
     const graceState = await getCenterSubscriptionState(CENTER_A, { includeUsage: false }, {
       supabase: fakeDb,
@@ -178,6 +214,16 @@ describe('Phase 3A backend gaps', () => {
     })
     assert.equal(graceState.access, 'grace')
     assert.equal(graceState.active, true)
+
+    const { assertCanAddGroup, assertCanAddTeacher } = await import('../services/subscriptionService.js')
+    await assert.rejects(
+      () => assertCanAddGroup(CENTER_A, { supabase: fakeDb, requireServiceSupabase: noop }),
+      (err) => err.status === 402 && err.code === 'SUBSCRIPTION_GRACE_READ_ONLY'
+    )
+    await assert.rejects(
+      () => assertCanAddTeacher(CENTER_A, { supabase: fakeDb, requireServiceSupabase: noop }),
+      (err) => err.status === 402 && err.code === 'SUBSCRIPTION_GRACE_READ_ONLY'
+    )
 
     assert.equal(isMutatingApiRoute('/api/groups/create'), true)
     assert.equal(isMutatingApiRoute('/api/teacher/dashboard'), false)
@@ -344,15 +390,27 @@ describe('Phase 3A backend gaps', () => {
     assert.equal(schedule.includes('Ali Vali'), true)
   })
 
-  it('unlinks claimed offline students without deleting the users row and reports claim conflicts', async () => {
+  it('unlinks claimed offline students without deleting the users row, blocks cross-center unlink, and scopes claim conflicts to same center', async () => {
+    const CENTER_B = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+    const OTHER_SAME_CENTER = '88888888-8888-8888-8888-888888888888'
+    const OTHER_FOREIGN_CENTER = '99999999-9999-9999-9999-999999999999'
+    const GROUP_B = '77777777-7777-7777-7777-888888888888'
     const fakeDb = createFakeSupabase({
       users: [
         { id: TEACHER_A, role: 'teacher', center_id: CENTER_A },
         { id: STUDENT_1, role: 'student', telegram_id: 10001, first_name: 'Ali', last_name: 'Vali', username: 'ali', photo_url: 'x' },
-        { id: '88888888-8888-8888-8888-888888888888', role: 'student', telegram_id: 20002, first_name: 'Other' },
+        { id: OTHER_SAME_CENTER, role: 'student', telegram_id: 20002, first_name: 'SameCenter' },
+        { id: OTHER_FOREIGN_CENTER, role: 'student', telegram_id: 30003, center_id: CENTER_B, first_name: 'ForeignCenter' },
       ],
-      groups: [{ id: GROUP_1, center_id: CENTER_A, teacher_id: TEACHER_A }],
-      group_members: [{ group_id: GROUP_1, student_id: STUDENT_1, group: { id: GROUP_1, center_id: CENTER_A, teacher_id: TEACHER_A } }],
+      groups: [
+        { id: GROUP_1, center_id: CENTER_A, teacher_id: TEACHER_A },
+        { id: GROUP_B, center_id: CENTER_B, teacher_id: 'teacher-b' },
+      ],
+      group_members: [
+        { group_id: GROUP_1, student_id: STUDENT_1 },
+        { group_id: GROUP_1, student_id: OTHER_SAME_CENTER },
+        { group_id: GROUP_B, student_id: OTHER_FOREIGN_CENTER },
+      ],
       student_claim_tokens: [],
     })
     const deps = {
@@ -361,17 +419,32 @@ describe('Phase 3A backend gaps', () => {
       requireUserRow: async () => ({ id: TEACHER_A, role: 'teacher', center_id: CENTER_A }),
     }
 
+    // Same-center telegramId conflict is detected without exposing raw telegram_id
     const conflict = await handleStudentClaimConflictCheck({ id: 2 }, { studentId: STUDENT_1, telegramId: 20002 }, deps)
     assert.equal(conflict.conflict, true)
     assert.equal(conflict.reasons.includes('already_linked'), true)
     assert.equal(conflict.reasons.includes('telegram_taken'), true)
+    assert.equal(conflict.student.telegram_id, undefined)
+
+    // Foreign-center telegramId must NOT leak existence via telegram_taken
+    const foreignCheck = await handleStudentClaimConflictCheck({ id: 2 }, { studentId: STUDENT_1, telegramId: 30003 }, deps)
+    assert.equal(foreignCheck.reasons.includes('telegram_taken'), false)
+
+    // Student enrolled in both Center A and Center B must NOT be globally unlinked
+    fakeDb.tables.group_members.push({ group_id: GROUP_B, student_id: STUDENT_1 })
+    await assert.rejects(
+      () => handleStudentUnlink({ id: 2 }, { studentId: STUDENT_1 }, deps),
+      (err) => err.status === 409 && err.code === 'STUDENT_LINKED_OTHER_CENTER'
+    )
+    fakeDb.tables.group_members.pop()
 
     const unlinked = await handleStudentUnlink({ id: 2 }, { studentId: STUDENT_1 }, deps)
     assert.equal(unlinked.unlinked, true)
-    assert.equal(fakeDb.tables.users.length, 3)
+    assert.equal(fakeDb.tables.users.length, 4)
     assert.equal(fakeDb.tables.users.find((u) => u.id === STUDENT_1).telegram_id, null)
     assert.equal(fakeDb.tables.users.find((u) => u.id === STUDENT_1).role, 'student')
     assert.equal(fakeDb.tables.student_claim_tokens.length, 1)
     assert.ok(unlinked.claimToken)
   })
 })
+

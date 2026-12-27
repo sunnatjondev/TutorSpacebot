@@ -320,6 +320,7 @@ export async function enforceSubscriptionWriteAccess(telegramUser, deps = {}) {
   }
 
   if (!user?.center_id) return null
+  if (user.role !== 'admin' && user.role !== 'teacher') return null
 
   const state = await getCenterSubscriptionState(user.center_id, { includeUsage: false }, { ...deps, supabase: db })
   if (state.access === 'expired' || !state.active) {
@@ -333,9 +334,16 @@ export async function enforceSubscriptionWriteAccess(telegramUser, deps = {}) {
 
 export async function assertCanAddTeacher(centerId, deps = {}) {
   const state = await getCenterSubscriptionState(centerId, { includeUsage: true }, deps)
-  if (!state.active) {
+  if (!state.active || state.access === 'expired') {
     const err = new Error('subscription_expired')
     err.status = 402
+    err.code = 'SUBSCRIPTION_EXPIRED'
+    throw err
+  }
+  if (state.access === 'grace') {
+    const err = new Error('subscription_grace_read_only')
+    err.status = 402
+    err.code = 'SUBSCRIPTION_GRACE_READ_ONLY'
     throw err
   }
   if (state.limits.maxTeachers != null) {
@@ -351,9 +359,16 @@ export async function assertCanAddTeacher(centerId, deps = {}) {
 
 export async function assertCanAddGroup(centerId, deps = {}) {
   const state = await getCenterSubscriptionState(centerId, { includeUsage: true }, deps)
-  if (!state.active) {
+  if (!state.active || state.access === 'expired') {
     const err = new Error('subscription_expired')
     err.status = 402
+    err.code = 'SUBSCRIPTION_EXPIRED'
+    throw err
+  }
+  if (state.access === 'grace') {
+    const err = new Error('subscription_grace_read_only')
+    err.status = 402
+    err.code = 'SUBSCRIPTION_GRACE_READ_ONLY'
     throw err
   }
   if (state.limits.maxGroups != null && state.usage.groupsCount >= state.limits.maxGroups) {
