@@ -580,8 +580,8 @@ function computeSalary(teacher, month, year) {
     return groupIds.has(s.group_id) && s.status === 'done' && d.getMonth() + 1 === month && d.getFullYear() === year
   }).length
   const totalRevenue = store.payments
-    .filter((p) => groupIds.has(p.group_id) && p.status === 'paid' && p.period_month === month && p.period_year === year)
-    .reduce((sum, p) => sum + (p.amount || 0), 0)
+    .filter((p) => groupIds.has(p.group_id) && (p.status === 'paid' || p.status === 'partial') && p.period_month === month && p.period_year === year)
+    .reduce((sum, p) => sum + paymentPaidAmount(p), 0)
   const salaryType = teacher.salary_type || 'fixed'
   const salaryRate = Number(teacher.salary_rate) || 0
   const calculatedAmount = salaryType === 'percent'
@@ -603,8 +603,8 @@ function computeSalary(teacher, month, year) {
         return s.group_id === g.id && s.status === 'done' && d.getMonth() + 1 === month && d.getFullYear() === year
       }).length,
       revenue: store.payments
-        .filter((p) => p.group_id === g.id && p.status === 'paid' && p.period_month === month && p.period_year === year)
-        .reduce((sum, p) => sum + (p.amount || 0), 0),
+        .filter((p) => p.group_id === g.id && (p.status === 'paid' || p.status === 'partial') && p.period_month === month && p.period_year === year)
+        .reduce((sum, p) => sum + paymentPaidAmount(p), 0),
     })),
   }
 }

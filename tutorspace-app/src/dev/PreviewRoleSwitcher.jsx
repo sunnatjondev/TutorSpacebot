@@ -78,7 +78,7 @@ export default function PreviewRoleSwitcher() {
   const CurrentIcon = current.Icon
 
   return (
-    <div className="fixed top-3 right-3 z-[9999] flex flex-col items-end gap-2 pointer-events-none">
+    <div className="fixed bottom-24 left-3 z-[9999] flex flex-col-reverse items-start gap-2 pointer-events-none">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}

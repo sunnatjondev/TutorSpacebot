@@ -1034,7 +1034,7 @@ export default function TeacherDashboard() {
                       {overallPaymentPercent}%
                     </span>
                   </div>
-                  <p className="text-[26px] leading-8 font-extrabold tracking-tight text-on-surface tabular-nums whitespace-nowrap">
+                  <p className="text-[22px] leading-7 sm:text-[26px] sm:leading-8 font-extrabold tracking-tight text-on-surface tabular-nums">
                     {loadingPayments && !payments ? '—' : formatUZS(earnedThisMonth, false, lang)}
                   </p>
                 </button>
