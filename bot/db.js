@@ -11,7 +11,9 @@ export const supabase = hasSupabase
 
 export function requireServiceSupabase() {
   if (!supabase || !config.SUPABASE_SERVICE_KEY) {
-    throw new Error('Backend Supabase service key is not configured')
+    const err = new Error('Backend Supabase service key is not configured')
+    err.status = 503
+    throw err
   }
 }
 
@@ -20,30 +22,37 @@ export function isSuperAdmin(telegramUserOrId) {
   return Boolean(config.ADMIN_TELEGRAM_ID && Number(id) === config.ADMIN_TELEGRAM_ID)
 }
 
-export async function getUserRowByTelegramId(telegramId) {
-  requireServiceSupabase()
+export async function getUserRowByTelegramId(telegramId, options = {}, deps = {}) {
+  const db = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const { includeDeactivated = false } = options
+  requireService()
   if (!telegramId) return null
 
-  const { data, error } = await supabase
+  let query = db
     .from('users')
     .select('id, role, center_id, first_name, last_name, username, photo_url, telegram_id, language, lesson_reminders_enabled, payment_alerts_enabled, salary_type, salary_rate, awaiting_receipt_tx_id, deactivated_at')
     .eq('telegram_id', telegramId)
-    .is('deactivated_at', null)
-    .maybeSingle()
 
+  if (!includeDeactivated) {
+    query = query.is('deactivated_at', null)
+  }
+
+  const { data, error } = await query.maybeSingle()
   if (error) throw error
   return data
 }
 
 /** Student must belong to at least one group in the actor's center (admin) or under the teacher. */
-export async function requireStudentManagedByUser(user, studentId) {
+export async function requireStudentManagedByUser(user, studentId, deps = {}) {
+  const db = deps.supabase || supabase
   if (!studentId) {
     const err = new Error('studentId is required')
     err.status = 400
     throw err
   }
 
-  const { data: memberships, error } = await supabase
+  const { data: memberships, error } = await db
     .from('group_members')
     .select('group:groups(id, center_id, teacher_id)')
     .eq('student_id', studentId)
@@ -54,7 +63,7 @@ export async function requireStudentManagedByUser(user, studentId) {
     const group = row.group
     if (!group) return false
     if (user.role === 'admin' && user.center_id && group.center_id === user.center_id) return true
-    if (user.role === 'teacher' && group.teacher_id === user.id) return true
+    if (user.role === 'teacher' && user.center_id && group.teacher_id === user.id && group.center_id === user.center_id) return true
     return false
   })
 
@@ -65,28 +74,24 @@ export async function requireStudentManagedByUser(user, studentId) {
   }
 }
 
-export async function getUserRowByUsername(username) {
-  const normalizedUsername = typeof username === 'string' ? username.trim().replace(/^@/, '') : null
-  if (!normalizedUsername) return null
+export async function upsertTrustedTelegramUser(telegramUser, overrides = {}, deps = {}) {
+  const db = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  requireService()
 
-  const { data, error } = await supabase
+  const { data: existing, error: existingErr } = await db
     .from('users')
-    .select('id, role, first_name, last_name, username, photo_url, telegram_id, salary_type, salary_rate')
-    .eq('username', normalizedUsername)
-    .maybeSingle()
-
-  if (error) throw error
-  return data
-}
-
-export async function upsertTrustedTelegramUser(telegramUser, overrides = {}) {
-  requireServiceSupabase()
-
-  const { data: existing } = await supabase
-    .from('users')
-    .select('role, center_id')
+    .select('id, role, center_id, deactivated_at')
     .eq('telegram_id', telegramUser.id)
     .maybeSingle()
+
+  if (existingErr) throw existingErr
+  if (existing?.deactivated_at) {
+    const err = new Error('Account has been deactivated')
+    err.status = 403
+    err.code = 'ACCOUNT_DEACTIVATED'
+    throw err
+  }
 
   const targetRole = overrides.role !== undefined ? overrides.role : (existing?.role || null)
 
@@ -96,19 +101,29 @@ export async function upsertTrustedTelegramUser(telegramUser, overrides = {}) {
     role: targetRole,
   }
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from('users')
     .upsert(payload, { onConflict: 'telegram_id', ignoreDuplicates: false })
-    .select('id, telegram_id, role, center_id, first_name, last_name, username, photo_url, language, lesson_reminders_enabled, payment_alerts_enabled, salary_type, salary_rate, awaiting_receipt_tx_id')
+    .select('id, telegram_id, role, center_id, first_name, last_name, username, photo_url, language, lesson_reminders_enabled, payment_alerts_enabled, salary_type, salary_rate, awaiting_receipt_tx_id, deactivated_at')
     .single()
 
   if (error) throw error
+  if (data?.deactivated_at) {
+    const err = new Error('Account has been deactivated')
+    err.status = 403
+    err.code = 'ACCOUNT_DEACTIVATED'
+    throw err
+  }
   return data
 }
 
-export async function requireUserRow(telegramUser) {
-  const userRow = await upsertTrustedTelegramUser(telegramUser)
-  if (!userRow) throw new Error('User not found')
+export async function requireUserRow(telegramUser, deps = {}) {
+  const userRow = await upsertTrustedTelegramUser(telegramUser, {}, deps)
+  if (!userRow) {
+    const err = new Error('User not found')
+    err.status = 404
+    throw err
+  }
   return userRow
 }
 
@@ -121,6 +136,15 @@ export function requireCenterId(user) {
   return user.center_id
 }
 
+export function requireStaff(user) {
+  if (!user || (user.role !== 'teacher' && user.role !== 'admin')) {
+    const error = new Error('Forbidden: Teacher or admin access required')
+    error.status = 403
+    throw error
+  }
+  return true
+}
+
 export function requireAdmin(user) {
   if (!user || user.role !== 'admin') {
     const error = new Error('Forbidden: Admin access required')
@@ -131,9 +155,10 @@ export function requireAdmin(user) {
   return true
 }
 
-export async function requireCenterBillingAccess(user) {
+export async function requireCenterBillingAccess(user, deps = {}) {
+  const db = deps.supabase || supabase
   const centerId = requireCenterId(user)
-  const { data: center, error } = await supabase
+  const { data: center, error } = await db
     .from('centers')
     .select('id, name, owner_id, created_at')
     .eq('id', centerId)
@@ -150,51 +175,21 @@ export async function requireCenterBillingAccess(user) {
   return { center, canManage }
 }
 
-export async function requireGroupAccess(user, groupId) {
+export async function requireGroupOwner(userId, groupId, userRole = null, userCenterId = null, deps = {}) {
+  const db = deps.supabase || supabase
   if (!groupId) {
     const err = new Error('groupId is required')
     err.status = 400
     throw err
   }
 
-  const { data: group } = await supabase
-    .from('groups')
-    .select('id, teacher_id, center_id, name, subject, room_id, price_per_month, billing_day, color, schedule_template')
-    .eq('id', groupId)
-    .maybeSingle()
-
-  if (!group) {
-    const err = new Error('Group not found')
-    err.status = 404
-    throw err
-  }
-
-  if (user.role === 'admin' && user.center_id && group.center_id === user.center_id) {
-    return group
-  }
-
-  if (user.role === 'teacher' && group.teacher_id === user.id) {
-    return group
-  }
-
-  const err = new Error('Forbidden: You do not have access to this group')
-  err.status = 403
-  throw err
-}
-
-export async function requireGroupOwner(userId, groupId, userRole = null, userCenterId = null) {
-  if (!groupId) {
-    const err = new Error('groupId is required')
-    err.status = 400
-    throw err
-  }
-
-  const { data: group } = await supabase
+  const { data: group, error } = await db
     .from('groups')
     .select('id, teacher_id, center_id')
     .eq('id', groupId)
     .maybeSingle()
 
+  if (error) throw error
   if (!group) {
     const err = new Error('Group not found')
     err.status = 404
@@ -205,7 +200,7 @@ export async function requireGroupOwner(userId, groupId, userRole = null, userCe
     return group
   }
 
-  if (group.teacher_id === userId) {
+  if (userRole === 'teacher' && userCenterId && group.teacher_id === userId && group.center_id === userCenterId) {
     return group
   }
 
@@ -214,51 +209,21 @@ export async function requireGroupOwner(userId, groupId, userRole = null, userCe
   throw err
 }
 
-export async function requireSessionAccess(user, sessionId) {
+export async function requireSessionOwner(userId, sessionId, userRole = null, userCenterId = null, deps = {}) {
+  const db = deps.supabase || supabase
   if (!sessionId) {
     const err = new Error('sessionId is required')
     err.status = 400
     throw err
   }
 
-  const { data: session } = await supabase
-    .from('sessions')
-    .select('id, group_id, groups(id, teacher_id, center_id, name)')
-    .eq('id', sessionId)
-    .maybeSingle()
-
-  if (!session) {
-    const err = new Error('Session not found')
-    err.status = 404
-    throw err
-  }
-
-  if (user.role === 'admin' && user.center_id && session.groups?.center_id === user.center_id) {
-    return session
-  }
-
-  if (user.role === 'teacher' && session.groups?.teacher_id === user.id) {
-    return session
-  }
-
-  const err = new Error('Forbidden: You do not have access to this session')
-  err.status = 403
-  throw err
-}
-
-export async function requireSessionOwner(userId, sessionId, userRole = null, userCenterId = null) {
-  if (!sessionId) {
-    const err = new Error('sessionId is required')
-    err.status = 400
-    throw err
-  }
-
-  const { data: session } = await supabase
+  const { data: session, error } = await db
     .from('sessions')
     .select('id, group_id, groups(teacher_id, center_id)')
     .eq('id', sessionId)
     .maybeSingle()
 
+  if (error) throw error
   if (!session) {
     const err = new Error('Session not found')
     err.status = 404
@@ -269,7 +234,7 @@ export async function requireSessionOwner(userId, sessionId, userRole = null, us
     return session
   }
 
-  if (session.groups?.teacher_id === userId) {
+  if (userRole === 'teacher' && userCenterId && session.groups?.teacher_id === userId && session.groups?.center_id === userCenterId) {
     return session
   }
 
@@ -278,11 +243,20 @@ export async function requireSessionOwner(userId, sessionId, userRole = null, us
   throw err
 }
 
-export async function requireGroupMember(studentId, groupId) {
-  if (!studentId) throw new Error('studentId is required')
-  if (!groupId) throw new Error('groupId is required')
+export async function requireGroupMember(studentId, groupId, deps = {}) {
+  const db = deps.supabase || supabase
+  if (!studentId) {
+    const err = new Error('studentId is required')
+    err.status = 400
+    throw err
+  }
+  if (!groupId) {
+    const err = new Error('groupId is required')
+    err.status = 400
+    throw err
+  }
 
-  const { data: membership, error } = await supabase
+  const { data: membership, error } = await db
     .from('group_members')
     .select('id')
     .eq('student_id', studentId)
@@ -290,6 +264,10 @@ export async function requireGroupMember(studentId, groupId) {
     .maybeSingle()
 
   if (error) throw error
-  if (!membership) throw new Error('Student is not a member of this group')
+  if (!membership) {
+    const err = new Error('Student is not a member of this group')
+    err.status = 400
+    throw err
+  }
   return membership
 }

@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { getZonedPeriod } from './lib/time.js'
 
 export function getUrlOrigin(value) {
   try {
@@ -20,14 +21,15 @@ export function escapeHtml(value) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
 }
 
 export function escapeMarkdown(value) {
-  return String(value ?? '').replace(/([_*`\[\]\\])/g, '\\$1')
+  return String(value ?? '').replace(/([_*`[\]\\])/g, '\\$1')
 }
 
 export function escapeMarkdownV2(value) {
-  return String(value ?? '').replace(/([_*\[\]()~`>#+\-=|{}.!\\])/g, '\\$1')
+  return String(value ?? '').replace(/([_*[\]()~`>#+\-=|{}.!\\])/g, '\\$1')
 }
 
 export function buildTelegramUserPayload(user) {
@@ -41,11 +43,8 @@ export function buildTelegramUserPayload(user) {
 }
 
 export function getCurrentPeriod() {
-  const now = new Date()
-  return {
-    month: now.getMonth() + 1,
-    year: now.getFullYear(),
-  }
+  const { month, year } = getZonedPeriod(new Date())
+  return { month, year }
 }
 
 export function generateInviteToken() {
@@ -54,4 +53,10 @@ export function generateInviteToken() {
 
 export function buildStudentName(firstName, lastName) {
   return [firstName, lastName].filter(Boolean).join(' ') || 'Talaba'
+}
+
+export function sanitizeCsvCell(value) {
+  const str = String(value ?? '')
+  const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str
+  return `"${neutralized.replace(/"/g, '""')}"`
 }

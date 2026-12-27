@@ -112,7 +112,7 @@ describe('Real Service API Guards, Salary, Billing & RPCs', () => {
         requireUserRow: async () => ({ id: UUID_2, role: 'student' }),
         autoCompleteExpiredSessions: async () => {},
       }),
-      (err) => err.status === 403 && /Teacher access required/i.test(err.message)
+      (err) => err.status === 403 && /Teacher or admin access required/i.test(err.message)
     )
   })
 

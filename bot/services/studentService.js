@@ -2,22 +2,29 @@ import { randomBytes } from 'node:crypto'
 import { supabase, requireServiceSupabase, requireUserRow, requireCenterId, requireStudentManagedByUser } from '../db.js'
 import { autoCompleteExpiredSessions } from './sessionService.js'
 import { resolveParentStudentScope, fetchStudentGroupIdsForScope } from '../lib/parentScope.js'
+import { getZonedParts, addCalendarDays, zonedDateTimeToUtc } from '../lib/time.js'
 
-async function resolveTargetStudent(currentUser, requestedStudentId = null) {
+async function resolveTargetStudent(currentUser, requestedStudentId = null, requestedCenterId = null, deps = {}) {
   if (currentUser.role === 'parent') {
-    return resolveParentStudentScope(currentUser, requestedStudentId)
+    const scope = await resolveParentStudentScope(currentUser, requestedStudentId, requestedCenterId, deps)
+    return { ...scope, allowAllWhenNull: false }
   }
   if (currentUser.role === 'student' && requestedStudentId && requestedStudentId !== currentUser.id) {
-    throw new Error('Unauthorized')
+    const err = new Error('Unauthorized')
+    err.status = 403
+    throw err
   }
   if (requestedStudentId && requestedStudentId !== currentUser.id) {
     if (currentUser.role === 'teacher' || currentUser.role === 'admin') {
-      await requireStudentManagedByUser(currentUser, requestedStudentId)
-      return { studentId: requestedStudentId, centerId: currentUser.center_id || null }
+      const checkManaged = deps.requireStudentManagedByUser || requireStudentManagedByUser
+      await checkManaged(currentUser, requestedStudentId, deps)
+      return { studentId: requestedStudentId, centerId: currentUser.center_id || null, allowAllWhenNull: false }
     }
-    throw new Error('Unauthorized')
+    const err = new Error('Unauthorized')
+    err.status = 403
+    throw err
   }
-  return { studentId: currentUser.id, centerId: null }
+  return { studentId: currentUser.id, centerId: null, allowAllWhenNull: true }
 }
 
 export function resolveParentInviteCenter({ role, userId, userCenterId, memberships, requestedCenterId = null, requestedGroupId = null }) {
@@ -175,7 +182,7 @@ export async function handleParentInviteCreate(telegramUser, body, deps = {}) {
       err.status = 403
       throw err
     }
-    await requireManagedStudent(user, studentId)
+    await requireManagedStudent(user, studentId, deps)
   } else if (user.role !== 'student') {
     const err = new Error('Only students can create their own parent invitation')
     err.status = 403
@@ -222,15 +229,22 @@ export async function handleParentInviteCreate(telegramUser, body, deps = {}) {
 
   return { ok: true, token, expiresAt, centerId: inviteCenterId }
 }
-export async function handleParentChildren(telegramUser) {
-  requireServiceSupabase()
-  const user = await requireUserRow(telegramUser)
+
+export async function handleParentChildren(telegramUser, _body = {}, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
+
+  requireService()
+  const user = await getUser(telegramUser)
 
   if (user.role !== 'parent') {
-    throw new Error('Only parents can access this endpoint')
+    const err = new Error('Only parents can access this endpoint')
+    err.status = 403
+    throw err
   }
 
-  const { data: relations, error } = await supabase
+  const { data: relations, error } = await supabaseClient
     .from('parent_relations')
     .select(`
       center_id,
@@ -241,21 +255,31 @@ export async function handleParentChildren(telegramUser) {
   if (error) throw error
 
   const children = (relations || [])
-    .filter((r) => r.student)
+    .filter((r) => r.student && r.center_id)
     .map((r) => ({
       ...r.student,
-      center_id: r.center_id || null,
-      relationKey: `${r.student.id}:${r.center_id || 'legacy'}`,
+      center_id: r.center_id,
+      relationKey: `${r.student.id}:${r.center_id}`,
     }))
   return { ok: true, children }
 }
 
-export async function handleStudentDashboard(telegramUser, body) {
-  requireServiceSupabase()
-  await autoCompleteExpiredSessions(supabase)
-  const user = await requireUserRow(telegramUser)
-  const { studentId: targetStudentId, centerId } = await resolveTargetStudent(user, body?.studentId)
-  const groupIds = await fetchStudentGroupIdsForScope(targetStudentId, centerId)
+export async function handleStudentDashboard(telegramUser, body = {}, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
+  const autoComplete = deps.autoCompleteExpiredSessions || autoCompleteExpiredSessions
+
+  requireService()
+  await autoComplete(supabaseClient)
+  const user = await getUser(telegramUser)
+  const { studentId: targetStudentId, centerId, allowAllWhenNull } = await resolveTargetStudent(
+    user,
+    body?.studentId,
+    body?.centerId,
+    deps
+  )
+  const groupIds = await fetchStudentGroupIdsForScope(targetStudentId, centerId, { allowAllWhenNull }, deps)
 
   let payRes = { data: [], error: null }
   let hwRes = { data: [], error: null }
@@ -263,27 +287,27 @@ export async function handleStudentDashboard(telegramUser, body) {
 
   if (groupIds.length) {
     ;[hwRes, payRes] = await Promise.all([
-      supabase
+      supabaseClient
         .from('homework_submissions')
         .select('status, homework(due_at, group_id)')
         .eq('student_id', targetStudentId)
         .eq('status', 'pending'),
-      supabase
+      supabaseClient
         .from('payments')
-        .select('amount, group_id')
+        .select('amount, paid_amount, status, group_id')
         .eq('student_id', targetStudentId)
         .in('status', ['unpaid', 'partial'])
         .in('group_id', groupIds),
     ])
 
-    const { data: scopedSessions, error: sessionsError } = await supabase
+    const { data: scopedSessions, error: sessionsError } = await supabaseClient
       .from('sessions')
       .select('id')
       .in('group_id', groupIds)
     if (sessionsError) throw sessionsError
     const sessionIds = (scopedSessions || []).map((s) => s.id)
     if (sessionIds.length) {
-      attRes = await supabase
+      attRes = await supabaseClient
         .from('attendance')
         .select('present')
         .eq('student_id', targetStudentId)
@@ -302,7 +326,7 @@ export async function handleStudentDashboard(telegramUser, body) {
   }
   const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60000).toISOString()
   const nextLessonRes = groupIds.length
-    ? await supabase
+    ? await supabaseClient
         .from('sessions')
         .select('scheduled_at, duration_min, group:groups(name, subject, teacher:users!groups_teacher_id_fkey(first_name, last_name))')
         .in('group_id', groupIds)
@@ -317,7 +341,10 @@ export async function handleStudentDashboard(telegramUser, body) {
   const homework = hwRes.data || []
   const now = new Date()
   const overdue = homework.filter((i) => i.homework?.due_at && new Date(i.homework.due_at) < now).length
-  const balance = -(payRes.data || []).reduce((sum, p) => sum + (p.amount || 0), 0)
+  const balance = -(payRes.data || []).reduce((sum, p) => {
+    const due = Math.max(0, (Number(p.amount) || 0) - (p.status === 'partial' ? (Number(p.paid_amount) || 0) : 0))
+    return sum + due
+  }, 0)
   const attendanceRows = attRes.data || []
   const attendance = attendanceRows.length
     ? Math.round((attendanceRows.filter((i) => i.present).length / attendanceRows.length) * 100)
@@ -333,14 +360,23 @@ export async function handleStudentDashboard(telegramUser, body) {
   }
 }
 
-export async function handleStudentGroups(telegramUser, body) {
-  requireServiceSupabase()
-  const user = await requireUserRow(telegramUser)
-  const { studentId: targetStudentId, centerId } = await resolveTargetStudent(user, body?.studentId)
-  const groupIds = await fetchStudentGroupIdsForScope(targetStudentId, centerId)
+export async function handleStudentGroups(telegramUser, body = {}, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
+
+  requireService()
+  const user = await getUser(telegramUser)
+  const { studentId: targetStudentId, centerId, allowAllWhenNull } = await resolveTargetStudent(
+    user,
+    body?.studentId,
+    body?.centerId,
+    deps
+  )
+  const groupIds = await fetchStudentGroupIdsForScope(targetStudentId, centerId, { allowAllWhenNull }, deps)
   if (!groupIds.length) return { ok: true, groups: [] }
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseClient
     .from('group_members')
     .select(`
       group:groups(
@@ -357,17 +393,26 @@ export async function handleStudentGroups(telegramUser, body) {
   return { ok: true, groups: data || [] }
 }
 
-export async function handleStudentPayments(telegramUser, body) {
-  requireServiceSupabase()
-  const user = await requireUserRow(telegramUser)
-  const { studentId: targetStudentId, centerId } = await resolveTargetStudent(user, body?.studentId)
-  const groupIds = await fetchStudentGroupIdsForScope(targetStudentId, centerId)
+export async function handleStudentPayments(telegramUser, body = {}, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
+
+  requireService()
+  const user = await getUser(telegramUser)
+  const { studentId: targetStudentId, centerId, allowAllWhenNull } = await resolveTargetStudent(
+    user,
+    body?.studentId,
+    body?.centerId,
+    deps
+  )
+  const groupIds = await fetchStudentGroupIdsForScope(targetStudentId, centerId, { allowAllWhenNull }, deps)
   if (!groupIds.length) return { ok: true, payments: [] }
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseClient
     .from('payments')
     .select(`
-      id, student_id, teacher_id, group_id, amount, status, method,
+      id, student_id, teacher_id, group_id, amount, paid_amount, status, method,
       period_year, period_month, note, paid_at, created_at,
       group:groups(name, subject, center_id),
       teacher:users!payments_teacher_id_fkey(username, telegram_id)
@@ -380,15 +425,25 @@ export async function handleStudentPayments(telegramUser, body) {
   return { ok: true, payments: data || [] }
 }
 
-export async function handleStudentSchedule(telegramUser, body) {
-  requireServiceSupabase()
-  await autoCompleteExpiredSessions(supabase)
-  const user = await requireUserRow(telegramUser)
-  const { studentId: targetStudentId, centerId } = await resolveTargetStudent(user, body?.studentId)
-  const groupIds = await fetchStudentGroupIdsForScope(targetStudentId, centerId)
+export async function handleStudentSchedule(telegramUser, body = {}, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
+  const autoComplete = deps.autoCompleteExpiredSessions || autoCompleteExpiredSessions
+
+  requireService()
+  await autoComplete(supabaseClient)
+  const user = await getUser(telegramUser)
+  const { studentId: targetStudentId, centerId, allowAllWhenNull } = await resolveTargetStudent(
+    user,
+    body?.studentId,
+    body?.centerId,
+    deps
+  )
+  const groupIds = await fetchStudentGroupIdsForScope(targetStudentId, centerId, { allowAllWhenNull }, deps)
   if (!groupIds.length) return { ok: true, sessions: [] }
 
-  let query = supabase
+  let query = supabaseClient
     .from('sessions')
     .select(`
       id, group_id, scheduled_at, duration_min, status,
@@ -400,28 +455,43 @@ export async function handleStudentSchedule(telegramUser, body) {
     .order('scheduled_at')
 
   if (body.weekStart && !body.all) {
-    const start = new Date(body.weekStart)
-    start.setHours(0, 0, 0, 0)
-    const end = new Date(start)
-    end.setDate(end.getDate() + 7)
-    end.setHours(23, 59, 59, 999)
+    const startParts = getZonedParts(new Date(body.weekStart))
+    const start = zonedDateTimeToUtc(startParts.year, startParts.month, startParts.day, 0, 0, 0, 0)
+    const endDate = addCalendarDays(startParts.year, startParts.month, startParts.day, 7)
+    const end = zonedDateTimeToUtc(endDate.year, endDate.month, endDate.day, 23, 59, 59, 999)
     query = query.gte('scheduled_at', start.toISOString()).lte('scheduled_at', end.toISOString())
   }
 
   const { data, error } = await query
 
   if (error) throw error
-  return { ok: true, sessions: data || [] }
+
+  // Strip peer attendance rows so a student/parent only ever receives their own attendance.
+  const sanitizedSessions = (data || []).map((session) => ({
+    ...session,
+    attendance: (session.attendance || []).filter((entry) => entry.student_id === targetStudentId),
+  }))
+
+  return { ok: true, sessions: sanitizedSessions }
 }
 
-export async function handleStudentHomework(telegramUser, body) {
-  requireServiceSupabase()
-  const user = await requireUserRow(telegramUser)
-  const { studentId: targetStudentId, centerId } = await resolveTargetStudent(user, body?.studentId)
-  const groupIds = await fetchStudentGroupIdsForScope(targetStudentId, centerId)
+export async function handleStudentHomework(telegramUser, body = {}, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
+
+  requireService()
+  const user = await getUser(telegramUser)
+  const { studentId: targetStudentId, centerId, allowAllWhenNull } = await resolveTargetStudent(
+    user,
+    body?.studentId,
+    body?.centerId,
+    deps
+  )
+  const groupIds = await fetchStudentGroupIdsForScope(targetStudentId, centerId, { allowAllWhenNull }, deps)
   if (!groupIds.length) return { ok: true, homework: [] }
 
-  const { data, error } = await supabase
+  const { data, error } = await supabaseClient
     .from('homework_submissions')
     .select('id, status, submitted_at, homework(id, title, due_at, description, group_id, group:groups(subject, center_id))')
     .eq('student_id', targetStudentId)
@@ -432,55 +502,86 @@ export async function handleStudentHomework(telegramUser, body) {
   return { ok: true, homework }
 }
 
-export async function handleStudentHomeworkDone(telegramUser, body) {
-  requireServiceSupabase()
-  const user = await requireUserRow(telegramUser)
+export async function handleStudentHomeworkDone(telegramUser, body = {}, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
 
-  // Verify the submission belongs to this student or their parent
-  const { data: sub } = await supabase
+  requireService()
+  const user = await getUser(telegramUser)
+
+  if (!body?.submissionId) {
+    const err = new Error('submissionId is required')
+    err.status = 400
+    throw err
+  }
+
+  const { data: sub, error: subErr } = await supabaseClient
     .from('homework_submissions')
-    .select('student_id')
+    .select('id, student_id, status, homework:homework(group_id, group:groups(center_id))')
     .eq('id', body.submissionId)
     .maybeSingle()
-  if (!sub) throw new Error('Submission not found')
+  if (subErr) throw subErr
+  if (!sub) {
+    const err = new Error('Submission not found')
+    err.status = 404
+    throw err
+  }
 
   if (sub.student_id !== user.id) {
-    // If user is a parent, check if they have a relation to this student
     if (user.role === 'parent') {
-      const { data: submissionRow } = await supabase
-        .from('homework_submissions')
-        .select('homework:homework(group:groups(center_id))')
-        .eq('id', body.submissionId)
-        .maybeSingle()
+      const groupCenterId = sub.homework?.group?.center_id
+      if (!groupCenterId) {
+        const err = new Error('Unauthorized')
+        err.status = 403
+        throw err
+      }
 
-      let relationQuery = supabase
+      const { data: relation, error: relErr } = await supabaseClient
         .from('parent_relations')
         .select('id')
         .eq('parent_id', user.id)
         .eq('student_id', sub.student_id)
+        .eq('center_id', groupCenterId)
+        .maybeSingle()
 
-      const groupCenterId = submissionRow?.homework?.group?.center_id
-      if (groupCenterId) {
-        relationQuery = relationQuery.eq('center_id', groupCenterId)
+      if (relErr) throw relErr
+      if (!relation) {
+        const err = new Error('Unauthorized')
+        err.status = 403
+        throw err
       }
-
-      const { data: relation } = await relationQuery.maybeSingle()
-      if (!relation) throw new Error('Unauthorized')
     } else {
-      throw new Error('Unauthorized')
+      const err = new Error('Unauthorized')
+      err.status = 403
+      throw err
     }
   }
 
-  const { error } = await supabase
+  if (sub.status === 'graded' || sub.status === 'submitted') {
+    const err = new Error('Cannot modify a submitted or graded assignment')
+    err.status = 409
+    throw err
+  }
+
+  const { data: updated, error } = await supabaseClient
     .from('homework_submissions')
     .update({ status: body.done ? 'done' : 'pending', submitted_at: body.done ? new Date().toISOString() : null })
     .eq('id', body.submissionId)
+    .in('status', ['pending', 'done'])
+    .select('id')
+    .maybeSingle()
 
   if (error) throw error
+  if (!updated) {
+    const err = new Error('Cannot modify this assignment status')
+    err.status = 409
+    throw err
+  }
   return { ok: true }
 }
 
-
 // ─── User Settings API ────────────────────────────────────
+
 
 

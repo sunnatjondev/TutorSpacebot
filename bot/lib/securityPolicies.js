@@ -25,8 +25,17 @@ export function rejectRegisteredStudentBinding(contactNormalized, lookedUpUser) 
   return null
 }
 
-export function filterGroupIdsForParentCenter(memberships, centerId) {
-  if (!centerId) return (memberships || []).map((m) => m.group_id)
+/**
+ * Filters student group memberships for a scope.
+ * - For parents (`allowAllWhenNull = false`), a missing/null centerId NEVER grants cross-center access (returns []).
+ * - For student self-access (`allowAllWhenNull = true`), returns all enrolled group IDs.
+ */
+export function filterGroupIdsForParentCenter(memberships, centerId, options = {}) {
+  const { allowAllWhenNull = false } = options
+  if (!centerId) {
+    if (allowAllWhenNull) return (memberships || []).map((m) => m.group_id)
+    return []
+  }
   return (memberships || [])
     .filter((m) => m.group?.center_id === centerId)
     .map((m) => m.group_id)
@@ -54,4 +63,38 @@ export function resolveAccountDeletionMode({
   }
 
   return { mode: 'delete_personal' }
+}
+
+/**
+ * Checks whether a user can submit/cancel/act on a center billing transaction.
+ * Rejects deactivated users and cross-center actors.
+ */
+export function canActOnBillingTransaction(userRow, tx) {
+  if (!userRow || userRow.deactivated_at || !tx) return false
+  if (tx.requested_by && tx.requested_by === userRow.id) return true
+  if (tx.teacher_id && tx.teacher_id === userRow.id) return true
+  if (userRow.role === 'admin' && userRow.center_id && tx.center_id && userRow.center_id === tx.center_id) {
+    return true
+  }
+  return false
+}
+
+/**
+ * Guards teacher invite acceptance so existing admins, owners, teachers, students,
+ * or parents in other centers/roles cannot be silently overwritten/hijacked.
+ */
+export function evaluateTeacherInviteAcceptance(userRow, invite) {
+  if (!invite?.center_id) {
+    return { allowed: false, code: 'invalid_invite' }
+  }
+  if (userRow?.deactivated_at) {
+    return { allowed: false, code: 'account_deactivated' }
+  }
+  if (!userRow || !userRow.role) {
+    return { allowed: true, roleOverride: { role: 'teacher' } }
+  }
+  if (userRow.role === 'admin' && userRow.center_id === invite.center_id) {
+    return { allowed: true, roleOverride: {} }
+  }
+  return { allowed: false, code: 'role_or_center_conflict' }
 }

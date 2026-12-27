@@ -35,9 +35,9 @@ describe('1b. Parent access scoped by center', () => {
     assert.equal(scoped.includes('g-b'), true)
   })
 
-  it('student self-access returns all group ids when center filter is null', () => {
-    const all = filterGroupIdsForParentCenter(memberships, null)
-    assert.deepEqual(all, ['g-a', 'g-b'])
+  it('fails closed when center filter is null unless allowAllWhenNull is explicitly set', () => {
+    assert.deepEqual(filterGroupIdsForParentCenter(memberships, null), [])
+    assert.deepEqual(filterGroupIdsForParentCenter(memberships, null, { allowAllWhenNull: true }), ['g-a', 'g-b'])
   })
 })
 

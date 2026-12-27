@@ -151,6 +151,9 @@ describe('Multi-Tenant SaaS: Real RBAC, Parent Invite Scope & AutoBilling Isolat
           { id: 'pr-a', parent_id: PARENT_A, student_id: STUDENT_1, center_id: CENTER_A },
           { id: 'pr-b', parent_id: PARENT_B, student_id: STUDENT_1, center_id: CENTER_B },
         ],
+        subscriptions: [
+          { id: 'sub-a', center_id: CENTER_A, status: 'active', expires_at: new Date(Date.now() + 7 * 86400000).toISOString() },
+        ],
         payments: [],
       })
 

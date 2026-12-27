@@ -1,14 +1,14 @@
 import { t } from '../i18n.js'
-import { escapeHtml } from '../helpers.js'
+import { getZonedParts, getDaysInMonth, clampBillingDay } from '../lib/time.js'
 
-export async function runAutoBilling(bot, supabase, claimNotification) {
+export async function runAutoBilling(bot, supabase, claimNotification, now = new Date()) {
   try {
-    const today = new Date()
-    const dayOfMonth = today.getDate()
-    const currentMonth = today.getMonth() + 1
-    const currentYear = today.getFullYear()
+    const parts = getZonedParts(now)
+    const dayOfMonth = parts.day
+    const currentMonth = parts.month
+    const currentYear = parts.year
+    const lastDayOfMonth = getDaysInMonth(currentYear, currentMonth)
 
-    // Find active groups where billing_day = today (null billing_day means 1st of month by default, but let's assume they set it)
     let groupsQuery = supabase
       .from('groups')
       .select(`
@@ -20,26 +20,49 @@ export async function runAutoBilling(bot, supabase, claimNotification) {
       .not('price_per_month', 'is', null)
 
     if (dayOfMonth === 1) {
-      // On the 1st, bill groups with billing_day=1 OR billing_day=null
       groupsQuery = groupsQuery.or(`billing_day.eq.${dayOfMonth},billing_day.is.null`)
+    } else if (dayOfMonth === lastDayOfMonth) {
+      groupsQuery = groupsQuery.gte('billing_day', dayOfMonth)
     } else {
       groupsQuery = groupsQuery.eq('billing_day', dayOfMonth)
     }
 
     const { data: groups, error } = await groupsQuery
-
     if (error) throw error
 
+    // Load center subscription statuses once so expired centers are skipped
+    const centerIds = Array.from(new Set((groups || []).map((g) => g.center_id).filter(Boolean)))
+    const activeCenterIds = new Set()
+    if (centerIds.length) {
+      const { data: subs, error: subsErr } = await supabase
+        .from('subscriptions')
+        .select('center_id, status, expires_at')
+        .in('center_id', centerIds)
+      if (subsErr) throw subsErr
+      for (const sub of subs || []) {
+        if (
+          (sub.status === 'active' || sub.status === 'trial') &&
+          sub.expires_at &&
+          new Date(sub.expires_at) > now
+        ) {
+          activeCenterIds.add(sub.center_id)
+        }
+      }
+    }
+
     for (const group of groups || []) {
-      const amount = group.price_per_month || 0
+      const effectiveDay = clampBillingDay(group.billing_day ?? 1, currentYear, currentMonth)
+      if (effectiveDay !== dayOfMonth) continue
+      if (group.center_id && !activeCenterIds.has(group.center_id)) continue
+
+      const amount = Number(group.price_per_month) || 0
       if (amount <= 0) continue
 
       for (const member of group.group_members || []) {
         const student = member.student
         if (!student) continue
 
-        // Check if payment already exists for this month/year
-        const { data: existingPayment } = await supabase
+        const { data: existingPayment, error: existingErr } = await supabase
           .from('payments')
           .select('id')
           .eq('student_id', student.id)
@@ -48,46 +71,58 @@ export async function runAutoBilling(bot, supabase, claimNotification) {
           .eq('period_year', currentYear)
           .maybeSingle()
 
+        if (existingErr) {
+          console.error('Auto billing lookup error:', existingErr.message)
+          continue
+        }
+
         if (!existingPayment) {
-          // Prevent double insertion using claim (using eventType 'auto_bill_create')
           const { error: insertError } = await supabase.from('payments').insert({
             student_id: student.id,
             group_id: group.id,
             teacher_id: group.teacher_id,
             amount,
+            paid_amount: 0,
             period_month: currentMonth,
             period_year: currentYear,
-            status: 'unpaid'
+            status: 'unpaid',
           })
 
           if (insertError) {
-            // 23505 = unique violation (already exists), skip silently
             if (insertError.code !== '23505') console.error('Auto billing insert error:', insertError.message)
             continue
           }
 
-          const claimed = await claimNotification('auto_bill_create', `${group.id}_${currentMonth}_${currentYear}`, student.id)
-          if (!claimed) continue // notification already sent by another worker
-
-          // Notify student
-          if (student.telegram_id) {
-            const lang = student.language || 'uz'
-            const msg = t(lang, 'auto_billed', amount.toLocaleString('ru-RU'), escapeHtml(group.name))
-            bot.sendMessage(student.telegram_id, msg, { parse_mode: 'HTML' }).catch(() => {})
+          // Notify student — pass numeric telegram_id (BIGINT), never UUID student.id
+          if (student.telegram_id && bot) {
+            const claimed = await claimNotification(
+              'auto_bill_create',
+              `${group.id}_${currentMonth}_${currentYear}`,
+              student.telegram_id
+            )
+            if (claimed) {
+              const lang = student.language || 'uz'
+              const msg = t(lang, 'auto_billed', amount.toLocaleString('ru-RU'), group.name || 'Guruh')
+              await bot.sendMessage(student.telegram_id, msg, { parse_mode: 'HTML' }).catch((err) => {
+                console.error(`Failed to send auto billing notice to ${student.telegram_id}:`, err.message)
+              })
+            }
           }
 
           // Notify parents (strictly scoped to group's center)
-          if (group.center_id) {
+          if (group.center_id && bot) {
             try {
-              const { data: parents } = await supabase
+              const { data: parents, error: parentsErr } = await supabase
                 .from('parent_relations')
                 .select('parent:users!parent_id(telegram_id, language)')
                 .eq('student_id', student.id)
                 .eq('center_id', group.center_id)
 
+              if (parentsErr) throw parentsErr
+
               if (parents && parents.length > 0) {
                 const studentName = `${student.first_name || ''} ${student.last_name || ''}`.trim() || 'Talaba'
-                const groupName = escapeHtml(group.name)
+                const groupName = group.name || 'Guruh'
                 const amountStr = amount.toLocaleString('ru-RU')
 
                 for (const p of parents) {
@@ -121,4 +156,5 @@ export async function runAutoBilling(bot, supabase, claimNotification) {
     console.error('Auto billing error:', error.message)
   }
 }
+
 

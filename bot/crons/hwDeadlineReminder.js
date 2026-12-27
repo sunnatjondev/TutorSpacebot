@@ -1,9 +1,7 @@
 import { t } from '../i18n.js'
 
-export async function runHwDeadlineReminder(bot, supabase, claimNotification) {
+export async function runHwDeadlineReminder(bot, supabase, claimNotification, now = new Date()) {
   try {
-    const now = new Date()
-    // Look for homework due in the next 12 to 24 hours
     const startWindow = new Date(now.getTime() + 12 * 3600000)
     const endWindow = new Date(now.getTime() + 24 * 3600000)
 
@@ -14,7 +12,7 @@ export async function runHwDeadlineReminder(bot, supabase, claimNotification) {
         group:groups (
           id, name,
           group_members (
-            student:users!group_members_student_id_fkey(id, telegram_id, language)
+            student:users!group_members_student_id_fkey(id, telegram_id, language, lesson_reminders_enabled)
           )
         )
       `)
@@ -26,28 +24,34 @@ export async function runHwDeadlineReminder(bot, supabase, claimNotification) {
     for (const hw of homeworks || []) {
       for (const member of hw.group?.group_members || []) {
         const student = member.student
-        if (!student?.telegram_id) continue
+        if (!student?.telegram_id || student.lesson_reminders_enabled === false) continue
 
-        // Check if student already submitted this homework
-        const { data: submission } = await supabase
+        const { data: submission, error: subErr } = await supabase
           .from('homework_submissions')
           .select('status')
           .eq('homework_id', hw.id)
           .eq('student_id', student.id)
           .maybeSingle()
 
-        if (submission && submission.status === 'done') continue
+        if (subErr) {
+          console.error('HW deadline submission lookup error:', subErr.message)
+          continue
+        }
+        if (submission && ['done', 'submitted', 'graded'].includes(submission.status)) continue
 
-        // Send reminder
+        if (!bot) continue
         const claimed = await claimNotification('hw_reminder', hw.id, student.telegram_id)
         if (!claimed) continue
 
         const lang = student.language || 'uz'
         const msg = t(lang, 'hw_reminder', hw.title || 'Vazifa')
-        bot.sendMessage(student.telegram_id, msg, { parse_mode: 'HTML' }).catch(() => {})
+        await bot.sendMessage(student.telegram_id, msg, { parse_mode: 'HTML' }).catch((err) => {
+          console.error(`Failed to send HW reminder to ${student.telegram_id}:`, err.message)
+        })
       }
     }
   } catch (error) {
     console.error('HW deadline reminder error:', error.message)
   }
 }
+

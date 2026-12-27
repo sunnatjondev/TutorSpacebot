@@ -1,17 +1,16 @@
 import { t } from '../i18n.js'
+import { config } from '../config.js'
 
-export async function runPostLessonNotification(bot, supabase, claimNotification) {
+export async function runPostLessonNotification(bot, supabase, claimNotification, now = new Date()) {
   try {
-    const now = new Date()
-
-    // Find sessions that ended in the last 24 hours
     const { data: sessions, error } = await supabase
       .from('sessions')
       .select(`
         id, scheduled_at, duration_min, status,
         group:groups (
           id, name,
-          teacher:users!groups_teacher_id_fkey(telegram_id, language)
+          teacher:users!groups_teacher_id_fkey(telegram_id, language),
+          group_members(count)
         ),
         attendance(id)
       `)
@@ -22,30 +21,31 @@ export async function runPostLessonNotification(bot, supabase, claimNotification
 
     for (const session of sessions || []) {
       const scheduledAt = new Date(session.scheduled_at)
-      const duration = session.duration_min || 90
+      const duration = session.duration_min || config.DEFAULT_SESSION_DURATION_MIN
       const endsAt = new Date(scheduledAt.getTime() + duration * 60000)
 
-      // If the session ended more than 15 minutes ago
-      if (now > new Date(endsAt.getTime() + 15 * 60000)) {
-        // Skip if attendance was already marked
-        if (session.attendance && session.attendance.length > 0) continue
-        const teacher = session.group?.teacher
-        if (!teacher?.telegram_id) continue
+      if (now <= new Date(endsAt.getTime() + 15 * 60000)) continue
+      if (session.attendance && session.attendance.length > 0) continue
 
-        // Notify teacher to fill attendance
-        const claimed = await claimNotification('post_lesson', session.id, teacher.telegram_id)
-        if (!claimed) continue
+      const studentCount = Number(session.group?.group_members?.[0]?.count ?? 0)
+      if (session.group?.group_members && studentCount === 0) continue
 
-        const lang = teacher.language || 'uz'
-        const groupName = session.group?.name || 'Guruh'
-        const msg = lang === 'ru' 
-          ? `Урок в группе "${groupName}" завершился. Не забудьте отметить посещаемость!`
-          : `"${groupName}" guruhida dars yakunlandi. Davomatni belgilashni unutmang!`
-        
-        bot.sendMessage(teacher.telegram_id, msg).catch(() => {})
-      }
+      const teacher = session.group?.teacher
+      if (!teacher?.telegram_id || !bot) continue
+
+      const claimed = await claimNotification('post_lesson', session.id, teacher.telegram_id)
+      if (!claimed) continue
+
+      const lang = teacher.language || 'uz'
+      const groupName = session.group?.name || 'Guruh'
+      const msg = t(lang, 'post_lesson', groupName)
+
+      await bot.sendMessage(teacher.telegram_id, msg, { parse_mode: 'HTML' }).catch((err) => {
+        console.error(`Failed to send post-lesson notification to ${teacher.telegram_id}:`, err.message)
+      })
     }
   } catch (error) {
     console.error('Post-lesson notification error:', error.message)
   }
 }
+

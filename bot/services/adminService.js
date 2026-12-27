@@ -1,8 +1,8 @@
 import { supabase, requireServiceSupabase, requireUserRow, requireAdmin } from '../db.js'
 import { randomBytes } from 'node:crypto'
-import { config } from '../config.js'
 import { autoCompleteExpiredSessions } from './sessionService.js'
 import { calculateTeacherMonthlySalary } from '../lib/salary.js'
+import { getZonedDayBounds, getZonedPeriod } from '../lib/time.js'
 import {
   assertCanAddTeacher,
   assertSubscriptionActive,
@@ -23,14 +23,11 @@ export async function handleAdminDashboard(telegramUser, body = {}, deps = {}) {
   requireAdmin(user)
   const centerId = user.center_id
 
-  const now = new Date()
-  const targetYear = Number(body.year) || now.getFullYear()
-  const targetMonth = Number(body.month) || (now.getMonth() + 1)
+  const period = getZonedPeriod()
+  const targetYear = Number(body.year) || period.year
+  const targetMonth = Number(body.month) || period.month
 
-  const todayStart = new Date()
-  todayStart.setHours(0, 0, 0, 0)
-  const todayEnd = new Date(todayStart)
-  todayEnd.setDate(todayEnd.getDate() + 1)
+  const { startIso: todayStartIso, endExclusiveIso: todayEndIso } = getZonedDayBounds()
 
   const [
     centerRes,
@@ -41,7 +38,7 @@ export async function handleAdminDashboard(telegramUser, body = {}, deps = {}) {
   ] = await Promise.all([
     supabaseClient.from('centers').select('id, name, owner_id').eq('id', centerId).maybeSingle(),
     supabaseClient.from('groups').select('id, name, subject, teacher_id, room_id, group_members(count)').eq('center_id', centerId),
-    supabaseClient.from('users').select('id, first_name, last_name, username, photo_url, salary_type, salary_rate').eq('center_id', centerId).eq('role', 'teacher'),
+    supabaseClient.from('users').select('id, first_name, last_name, username, photo_url, salary_type, salary_rate').eq('center_id', centerId).eq('role', 'teacher').is('deactivated_at', null),
     supabaseClient.from('rooms').select('id, name, capacity, color').eq('center_id', centerId),
     getSubState(centerId, { includeUsage: true }, deps),
   ])
@@ -60,14 +57,16 @@ export async function handleAdminDashboard(telegramUser, body = {}, deps = {}) {
     ? await Promise.all([
         supabaseClient
           .from('payments')
-          .select('amount, status, period_month, period_year, teacher_id, group_id')
-          .in('group_id', groupIds),
+          .select('amount, paid_amount, status, period_month, period_year, teacher_id, group_id')
+          .in('group_id', groupIds)
+          .eq('period_month', targetMonth)
+          .eq('period_year', targetYear),
         supabaseClient
           .from('sessions')
           .select('id, scheduled_at, duration_min, status, group:groups(id, name, subject, room_id, teacher:users!groups_teacher_id_fkey(first_name, last_name))')
           .in('group_id', groupIds)
-          .gte('scheduled_at', todayStart.toISOString())
-          .lt('scheduled_at', todayEnd.toISOString())
+          .gte('scheduled_at', todayStartIso)
+          .lt('scheduled_at', todayEndIso)
           .neq('status', 'cancelled')
           .order('scheduled_at'),
       ])
@@ -76,15 +75,26 @@ export async function handleAdminDashboard(telegramUser, body = {}, deps = {}) {
   if (paymentsRes.error) throw paymentsRes.error
   if (todaySessionsRes.error) throw todaySessionsRes.error
 
-  const payments = paymentsRes.data || []
+  const periodPayments = paymentsRes.data || []
   const todaySessions = todaySessionsRes.data || []
 
   const totalStudents = subscriptionState?.usage?.studentsCount
     ?? groups.reduce((sum, g) => sum + (g.group_members?.[0]?.count || 0), 0)
 
-  const periodPayments = payments.filter((p) => p.period_month === targetMonth && p.period_year === targetYear)
-  const earnedRevenue = periodPayments.filter((p) => p.status === 'paid').reduce((sum, p) => sum + (p.amount || 0), 0)
-  const unpaidDebt = periodPayments.filter((p) => p.status === 'unpaid' || p.status === 'partial').reduce((sum, p) => sum + (p.amount || 0), 0)
+  const earnedRevenue = periodPayments.reduce((sum, p) => {
+    if (p.status === 'paid') return sum + (Number(p.amount) || 0)
+    if (p.status === 'partial') return sum + Math.min(Math.max(Number(p.paid_amount) || 0, 0), Number(p.amount) || 0)
+    return sum
+  }, 0)
+  const unpaidDebt = periodPayments.reduce((sum, p) => {
+    if (p.status === 'unpaid') return sum + (Number(p.amount) || 0)
+    if (p.status === 'partial') {
+      const amount = Number(p.amount) || 0
+      const paid = Math.min(Math.max(Number(p.paid_amount) || 0, 0), amount)
+      return sum + Math.max(amount - paid, 0)
+    }
+    return sum
+  }, 0)
   const totalExpected = earnedRevenue + unpaidDebt
 
   return {
@@ -122,6 +132,7 @@ export async function handleAdminTeachers(telegramUser, _body = {}, deps = {}) {
     `)
     .eq('center_id', centerId)
     .eq('role', 'teacher')
+    .is('deactivated_at', null)
     .order('created_at', { ascending: false })
 
   if (error) throw error
@@ -146,21 +157,30 @@ export async function handleAdminTeachers(telegramUser, _body = {}, deps = {}) {
   return { ok: true, teachers: enriched }
 }
 
-export async function handleAdminUpdateTeacher(telegramUser, body) {
-  requireServiceSupabase()
-  const user = await requireUserRow(telegramUser)
+export async function handleAdminUpdateTeacher(telegramUser, body, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
+
+  requireService()
+  const user = await getUser(telegramUser)
   requireAdmin(user)
   const centerId = user.center_id
 
   const { teacherId, salary_type, salary_rate } = body
-  if (!teacherId) throw new Error('teacherId is required')
+  if (!teacherId) {
+    const err = new Error('teacherId is required')
+    err.status = 400
+    throw err
+  }
 
-  const { data: existingTeacher, error: existingError } = await supabase
+  const { data: existingTeacher, error: existingError } = await supabaseClient
     .from('users')
     .select('id, salary_type, salary_rate')
     .eq('id', teacherId)
     .eq('center_id', centerId)
     .eq('role', 'teacher')
+    .is('deactivated_at', null)
     .maybeSingle()
 
   if (existingError) throw existingError
@@ -170,55 +190,91 @@ export async function handleAdminUpdateTeacher(telegramUser, body) {
     throw err
   }
 
-  const effectiveType = salary_type !== undefined ? salary_type : (existingTeacher.salary_type || 'fixed')
-  const effectiveRate = salary_rate !== undefined ? Number(salary_rate) : (Number(existingTeacher.salary_rate) || 0)
-  if (effectiveType === 'percent' && effectiveRate > 100) {
-    const err = new Error('salary_rate must be <= 100 when salary_type is percent')
+  const nextType = salary_type !== undefined ? salary_type : (existingTeacher.salary_type || 'fixed')
+  if (!['fixed', 'percent'].includes(nextType)) {
+    const err = new Error('salary_type must be fixed or percent')
     err.status = 400
-    err.code = 'VALIDATION_ERROR'
     throw err
   }
 
-  const payload = {}
-  if (salary_type !== undefined) payload.salary_type = salary_type
-  if (salary_rate !== undefined) payload.salary_rate = Number(salary_rate)
+  const nextRate = salary_rate !== undefined ? Number(salary_rate) : (Number(existingTeacher.salary_rate) || 0)
+  if (!Number.isFinite(nextRate) || nextRate < 0) {
+    const err = new Error('salary_rate must be a non-negative finite number')
+    err.status = 400
+    throw err
+  }
+  if (nextType === 'percent' && nextRate > 100) {
+    const err = new Error('salary_rate must be <= 100 when salary_type is percent')
+    err.status = 400
+    throw err
+  }
 
-  const { data, error } = await supabase
+  const updatePayload = {}
+  if (salary_type !== undefined) updatePayload.salary_type = nextType
+  if (salary_rate !== undefined) updatePayload.salary_rate = nextRate
+  if (Object.keys(updatePayload).length === 0) {
+    return { ok: true, teacher: existingTeacher }
+  }
+
+  const { data, error } = await supabaseClient
     .from('users')
-    .update(payload)
+    .update(updatePayload)
     .eq('id', teacherId)
     .eq('center_id', centerId)
     .eq('role', 'teacher')
-    .select('id, first_name, last_name, salary_type, salary_rate')
+    .select('id, salary_type, salary_rate')
     .single()
 
   if (error) throw error
   return { ok: true, teacher: data }
 }
 
-export async function handleAdminCreateTeacherInvite(telegramUser, body) {
-  requireServiceSupabase()
-  const user = await requireUserRow(telegramUser)
+export async function handleAdminCreateTeacherInvite(telegramUser, body = {}, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
+
+  requireService()
+  const user = await getUser(telegramUser)
   requireAdmin(user)
   const centerId = user.center_id
 
-  await assertCanAddTeacher(centerId)
+  await assertCanAddTeacher(centerId, deps)
+
+  const salaryType = body.salary_type || 'fixed'
+  if (!['fixed', 'percent'].includes(salaryType)) {
+    const err = new Error('salary_type must be fixed or percent')
+    err.status = 400
+    throw err
+  }
+  const salaryRate = Number(body.salary_rate ?? 0)
+  if (!Number.isFinite(salaryRate) || salaryRate < 0) {
+    const err = new Error('salary_rate must be >= 0')
+    err.status = 400
+    throw err
+  }
+  if (salaryType === 'percent' && salaryRate > 100) {
+    const err = new Error('salary_rate must be <= 100 when salary_type is percent')
+    err.status = 400
+    throw err
+  }
 
   const token = randomBytes(24).toString('base64url')
-  const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString()
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString()
 
-  const { error } = await supabase
+  const { error } = await supabaseClient
     .from('teacher_invites')
     .insert({
       center_id: centerId,
       token,
-      salary_type: body.salary_type || 'fixed',
-      salary_rate: Number(body.salary_rate) || 0,
+      salary_type: salaryType,
+      salary_rate: salaryRate,
       expires_at: expiresAt,
     })
 
   if (error) throw error
 
+  const { config } = await import('../config.js')
   const botUsername = (config.BOT_USERNAME || 'tutorspace_app_bot').replace(/^@/, '')
   const inviteLink = `https://t.me/${botUsername}?start=join_teacher_${token}`
 
@@ -255,7 +311,11 @@ export async function handleAdminCreateRoom(telegramUser, body) {
 
   await assertSubscriptionActive(centerId)
 
-  if (!body.name || !body.name.trim()) throw new Error('Room name is required')
+  if (!body.name || !body.name.trim()) {
+    const err = new Error('Room name is required')
+    err.status = 400
+    throw err
+  }
 
   const { data, error } = await supabase
     .from('rooms')
@@ -278,7 +338,11 @@ export async function handleAdminDeleteRoom(telegramUser, body) {
   requireAdmin(user)
   const centerId = user.center_id
 
-  if (!body.roomId) throw new Error('roomId is required')
+  if (!body.roomId) {
+    const err = new Error('roomId is required')
+    err.status = 400
+    throw err
+  }
 
   const { error } = await supabase
     .from('rooms')
@@ -290,50 +354,75 @@ export async function handleAdminDeleteRoom(telegramUser, body) {
   return { ok: true }
 }
 
-export async function handleAdminPayroll(telegramUser, body = {}) {
-  requireServiceSupabase()
-  await autoCompleteExpiredSessions(supabase)
-  const user = await requireUserRow(telegramUser)
+export async function handleAdminPayroll(telegramUser, body = {}, deps = {}) {
+  const supabaseClient = deps.supabase || supabase
+  const requireService = deps.requireServiceSupabase || requireServiceSupabase
+  const getUser = deps.requireUserRow || requireUserRow
+  const autoComplete = deps.autoCompleteExpiredSessions || autoCompleteExpiredSessions
+
+  requireService()
+  await autoComplete(supabaseClient)
+  const user = await getUser(telegramUser)
   requireAdmin(user)
   const centerId = user.center_id
 
-  const now = new Date()
-  const targetYear = Number(body.year) || now.getFullYear()
-  const targetMonth = Number(body.month) || (now.getMonth() + 1)
+  const period = getZonedPeriod()
+  const targetYear = Number(body.year) || period.year
+  const targetMonth = Number(body.month) || period.month
 
-  const { data: teachers, error: teachersError } = await supabase
+  const { data: teachers, error: teachersError } = await supabaseClient
     .from('users')
     .select('id, first_name, last_name, username, photo_url, salary_type, salary_rate')
     .eq('center_id', centerId)
     .eq('role', 'teacher')
+    .is('deactivated_at', null)
 
   if (teachersError) throw teachersError
 
-  const { data: payouts } = await supabase
+  const { data: payouts, error: payoutsError } = await supabaseClient
     .from('salary_payouts')
     .select('*')
     .eq('center_id', centerId)
     .eq('period_month', targetMonth)
     .eq('period_year', targetYear)
 
+  if (payoutsError) throw payoutsError
+
   const payoutMap = new Map((payouts || []).map((p) => [p.teacher_id, p]))
   const report = []
 
   for (const teacher of teachers || []) {
+    const existingPayout = payoutMap.get(teacher.id)
+    if (existingPayout?.status === 'paid') {
+      // Preserve immutable paid snapshot instead of recalculating from mutable current state.
+      report.push({
+        teacherId: teacher.id,
+        name: `${teacher.first_name || ''} ${teacher.last_name || ''}`.trim() || teacher.username || "O'qituvchi",
+        username: teacher.username,
+        salary_type: teacher.salary_type || 'fixed',
+        salary_rate: Number(teacher.salary_rate) || 0,
+        lessonsCount: Number(existingPayout.lessons_count) || 0,
+        totalRevenue: Number(existingPayout.total_revenue) || 0,
+        calculatedAmount: Number(existingPayout.amount) || 0,
+        status: 'paid',
+        paidAt: existingPayout.paid_at || null,
+        payoutId: existingPayout.id || null,
+      })
+      continue
+    }
+
     const {
       salaryType,
       salaryRate,
       lessonsCount,
       totalRevenue,
       calculatedAmount,
-    } = await calculateTeacherMonthlySalary(supabase, {
+    } = await calculateTeacherMonthlySalary(supabaseClient, {
       teacher,
       year: targetYear,
       month: targetMonth,
       centerId,
     })
-
-    const existingPayout = payoutMap.get(teacher.id)
 
     report.push({
       teacherId: teacher.id,
@@ -366,7 +455,29 @@ export async function handleAdminMarkSalaryPaid(telegramUser, body, deps = {}) {
   const centerId = user.center_id
 
   const { teacherId, month, year, status = 'paid' } = body
-  if (!teacherId || !month || !year) throw new Error('teacherId, month, and year are required')
+  if (!teacherId || !month || !year) {
+    const err = new Error('teacherId, month, and year are required')
+    err.status = 400
+    throw err
+  }
+  if (!['pending', 'paid'].includes(status)) {
+    const err = new Error('status must be pending or paid')
+    err.status = 400
+    throw err
+  }
+
+  const targetMonth = Number(month)
+  const targetYear = Number(year)
+  if (!Number.isInteger(targetMonth) || targetMonth < 1 || targetMonth > 12) {
+    const err = new Error('month must be between 1 and 12')
+    err.status = 400
+    throw err
+  }
+  if (!Number.isInteger(targetYear) || targetYear < 2020 || targetYear > 2100) {
+    const err = new Error('year must be between 2020 and 2100')
+    err.status = 400
+    throw err
+  }
 
   const { data: teacher, error: teacherError } = await supabaseClient
     .from('users')
@@ -374,6 +485,7 @@ export async function handleAdminMarkSalaryPaid(telegramUser, body, deps = {}) {
     .eq('id', teacherId)
     .eq('center_id', centerId)
     .eq('role', 'teacher')
+    .is('deactivated_at', null)
     .maybeSingle()
 
   if (teacherError) throw teacherError
@@ -383,8 +495,28 @@ export async function handleAdminMarkSalaryPaid(telegramUser, body, deps = {}) {
     throw err
   }
 
-  const targetMonth = Number(month)
-  const targetYear = Number(year)
+  // Never overwrite an already-paid snapshot for this center/teacher/period.
+  const { data: existingPayout, error: existingErr } = await supabaseClient
+    .from('salary_payouts')
+    .select('*')
+    .eq('center_id', centerId)
+    .eq('teacher_id', teacherId)
+    .eq('period_month', targetMonth)
+    .eq('period_year', targetYear)
+    .maybeSingle()
+
+  if (existingErr) throw existingErr
+  if (existingPayout?.status === 'paid') {
+    return {
+      ok: true,
+      alreadyPaid: true,
+      payout: existingPayout,
+      calculatedAmount: Number(existingPayout.amount) || 0,
+      lessonsCount: Number(existingPayout.lessons_count) || 0,
+      totalRevenue: Number(existingPayout.total_revenue) || 0,
+    }
+  }
+
   const { lessonsCount, totalRevenue, calculatedAmount } = await calculateTeacherMonthlySalary(supabaseClient, {
     teacher,
     year: targetYear,
@@ -406,11 +538,11 @@ export async function handleAdminMarkSalaryPaid(telegramUser, body, deps = {}) {
         status,
         paid_at: status === 'paid' ? new Date().toISOString() : null,
       },
-      { onConflict: 'teacher_id,period_month,period_year' }
+      { onConflict: 'center_id,teacher_id,period_month,period_year' }
     )
     .select()
     .single()
 
   if (error) throw error
-  return { ok: true, payout: data, calculatedAmount, lessonsCount, totalRevenue }
+  return { ok: true, alreadyPaid: false, payout: data, calculatedAmount, lessonsCount, totalRevenue }
 }

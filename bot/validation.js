@@ -3,9 +3,26 @@ import { z } from 'zod'
 const UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const NUMERIC_STRING_REGEX = /^-?\d+(\.\d+)?$/
 const TIME_HH_MM_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/
+const TOKEN_REGEX = /^[A-Za-z0-9_-]{8,128}$/
+const COLOR_HEX_OR_NAME_REGEX = /^(#[0-9a-fA-F]{3,8}|[a-z]{2,24})$/
+const TELEGRAM_URL_REGEX = /^https:\/\/(t\.me|telegram\.me)\/[A-Za-z0-9_+/\-?=&%]+$/
+const ISO_DATE_PREFIX_REGEX = /^\d{4}-\d{2}-\d{2}(?:[T ][0-2]\d:[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/
 
 const strictUuid = z.string().regex(UUID_REGEX, 'must be a valid UUID')
 const strictBoolean = z.boolean()
+const safeToken = z.string().trim().regex(TOKEN_REGEX, 'must be a valid token (8-128 URL-safe chars)')
+const safeColor = z.string().trim().regex(COLOR_HEX_OR_NAME_REGEX, 'must be a valid color name or hex code')
+const safeTelegramUrl = z
+  .string()
+  .trim()
+  .max(256)
+  .regex(TELEGRAM_URL_REGEX, 'must be a valid https://t.me/ link')
+const safeDateString = z
+  .string()
+  .trim()
+  .max(64)
+  .regex(ISO_DATE_PREFIX_REGEX, 'must be a valid ISO date string')
+  .refine((value) => Number.isFinite(Date.parse(value)), 'must be a valid date')
 
 const finiteNumber = z
   .union([
@@ -14,8 +31,8 @@ const finiteNumber = z
   ])
   .pipe(z.number().finite('must be a finite number'))
 
-const nonNegativeNumber = finiteNumber.pipe(z.number().min(0, 'must be >= 0'))
-const positiveNumber = finiteNumber.pipe(z.number().gt(0, 'must be > 0'))
+const nonNegativeNumber = finiteNumber.pipe(z.number().min(0, 'must be >= 0').max(1_000_000_000_000, 'value is too large'))
+const positiveNumber = finiteNumber.pipe(z.number().gt(0, 'must be > 0').max(1_000_000_000_000, 'value is too large'))
 
 const optionalEmptyToUndefinedNonNegative = z.preprocess(
   (value) => (value === '' || value === null ? undefined : value),
@@ -23,11 +40,14 @@ const optionalEmptyToUndefinedNonNegative = z.preprocess(
 )
 
 const monthSchema = finiteNumber.pipe(z.number().int('must be an integer').min(1, 'must be between 1 and 12').max(12, 'must be between 1 and 12'))
-const yearSchema = finiteNumber.pipe(z.number().int('must be an integer').min(2000, 'must be between 2000 and 2100').max(2100, 'must be between 2000 and 2100'))
+const yearSchema = finiteNumber.pipe(z.number().int('must be an integer').min(2020, 'must be between 2020 and 2100').max(2100, 'must be between 2020 and 2100'))
 const billingDaySchema = finiteNumber.pipe(z.number().int('must be an integer').min(1, 'must be between 1 and 31').max(31, 'must be between 1 and 31'))
 const dayOfWeekSchema = finiteNumber.pipe(z.number().int('must be an integer').min(0, 'must be between 0 and 6').max(6, 'must be between 0 and 6'))
 const durationMinSchema = finiteNumber.pipe(z.number().int('must be an integer').min(1, 'must be >= 1').max(720, 'must be <= 720'))
 const capacitySchema = finiteNumber.pipe(z.number().int('must be an integer').min(1, 'must be >= 1').max(1000, 'must be <= 1000'))
+const weekStartTimestamp = finiteNumber.pipe(
+  z.number().min(946684800000, 'weekStart out of range').max(4102444800000, 'weekStart out of range')
+)
 
 const salaryTypeSchema = z.enum(['fixed', 'percent'])
 
@@ -53,13 +73,13 @@ export const validationSchemas = {
     centerName: z.string().max(120).nullable().optional(),
   }),
   '/api/auth/invite/join': z.object({
-    inviteToken: z.string().min(1),
+    inviteToken: safeToken,
   }),
   '/api/auth/teacher-invite/join': z.object({
-    token: z.string().min(1),
+    token: safeToken,
   }),
   '/api/auth/student-claim/join': z.object({
-    claimToken: z.string().min(1),
+    claimToken: safeToken,
   }),
 
   '/api/admin/dashboard': z.object({
@@ -82,9 +102,9 @@ export const validationSchemas = {
     .superRefine(validateSalaryRateByType),
   '/api/admin/rooms': z.object({}),
   '/api/admin/rooms/create': z.object({
-    name: z.string().trim().min(1),
+    name: z.string().trim().min(1).max(120),
     capacity: capacitySchema.optional(),
-    color: z.string().nullable().optional(),
+    color: safeColor.nullable().optional(),
   }),
   '/api/admin/rooms/delete': z.object({
     roomId: strictUuid,
@@ -111,7 +131,7 @@ export const validationSchemas = {
   }),
   '/api/teacher/payments/generate': z.object({}),
   '/api/teacher/schedule': z.object({
-    weekStart: finiteNumber.nullable().optional(),
+    weekStart: weekStartTimestamp.nullable().optional(),
     all: strictBoolean.optional(),
   }),
   '/api/teacher/remind-debtors': z.object({
@@ -131,11 +151,11 @@ export const validationSchemas = {
   }),
 
   '/api/groups/create': z.object({
-    name: z.string().trim().min(1),
-    subject: z.string().nullable().optional(),
+    name: z.string().trim().min(1).max(120),
+    subject: z.string().max(120).nullable().optional(),
     roomId: strictUuid.nullable().optional(),
     teacherId: strictUuid.nullable().optional(),
-    color: z.string().nullable().optional(),
+    color: safeColor.nullable().optional(),
     billing_day: billingDaySchema.nullable().optional(),
     price_per_month: nonNegativeNumber.nullable().optional(),
   }),
@@ -144,10 +164,13 @@ export const validationSchemas = {
   }),
   '/api/groups/update': z.object({
     groupId: strictUuid,
-    name: z.string().trim().min(1).optional(),
-    subject: z.string().nullable().optional(),
-    color: z.string().nullable().optional(),
-    telegram_group_link: z.string().nullable().optional(),
+    name: z.string().trim().min(1).max(120).optional(),
+    subject: z.string().max(120).nullable().optional(),
+    color: safeColor.nullable().optional(),
+    telegram_group_link: z.preprocess(
+      (value) => (value === '' ? null : value),
+      safeTelegramUrl.nullable().optional()
+    ),
     billing_day: billingDaySchema.nullable().optional(),
     price_per_month: nonNegativeNumber.nullable().optional(),
     schedule_template: z.array(scheduleTemplateItemSchema).max(21).nullable().optional(),
@@ -162,9 +185,9 @@ export const validationSchemas = {
   }),
   '/api/groups/homework/create': z.object({
     groupId: strictUuid,
-    title: z.string().trim().min(1),
-    dueDate: z.string().nullable().optional(),
-    description: z.string().nullable().optional(),
+    title: z.string().trim().min(1).max(200),
+    dueDate: safeDateString.nullable().optional(),
+    description: z.string().max(2000).nullable().optional(),
   }),
   '/api/groups/homework/delete': z.object({
     homeworkId: strictUuid,
@@ -176,18 +199,18 @@ export const validationSchemas = {
   }),
   '/api/groups/day-attendance': z.object({
     groupId: strictUuid,
-    date: z.string().nullable().optional(),
-    startDate: z.string().nullable().optional(),
-    endDate: z.string().nullable().optional(),
+    date: safeDateString.nullable().optional(),
+    startDate: safeDateString.nullable().optional(),
+    endDate: safeDateString.nullable().optional(),
   }),
   '/api/groups/monthly-stats': z.object({
     groupId: strictUuid,
   }),
 
   '/api/students/create': z.object({
-    name: z.string().trim().min(1),
-    contact: z.string().nullable().optional(),
-    groupIds: z.array(strictUuid).min(1),
+    name: z.string().trim().min(1).max(120),
+    contact: z.string().max(120).nullable().optional(),
+    groupIds: z.array(strictUuid).min(1).max(20).transform((ids) => Array.from(new Set(ids))),
     monthlyRate: optionalEmptyToUndefinedNonNegative,
   }),
   '/api/students/remove': z.object({
@@ -202,13 +225,13 @@ export const validationSchemas = {
 
   '/api/sessions/create': z.object({
     groupId: strictUuid,
-    scheduledAt: z.string().min(1),
+    scheduledAt: safeDateString,
     durationMin: durationMinSchema.optional(),
   }),
   '/api/sessions/update': z.object({
     sessionId: strictUuid,
     status: z.enum(['upcoming', 'ongoing', 'done', 'cancelled']).optional(),
-    notes: z.string().nullable().optional(),
+    notes: z.string().max(2000).nullable().optional(),
   }),
   '/api/sessions/delete': z.object({
     sessionId: strictUuid,
@@ -238,7 +261,7 @@ export const validationSchemas = {
     studentId: strictUuid.nullable().optional(),
   }),
   '/api/student/schedule': z.object({
-    weekStart: finiteNumber.nullable().optional(),
+    weekStart: weekStartTimestamp.nullable().optional(),
     studentId: strictUuid.nullable().optional(),
     all: strictBoolean.optional(),
   }),
@@ -258,7 +281,7 @@ export const validationSchemas = {
   }),
 
   '/api/billing/create-order': z.object({
-    planId: z.string().trim().min(1),
+    planId: z.string().trim().min(1).max(64).regex(/^[a-z0-9_-]+$/i, 'must be a valid plan slug'),
   }),
   '/api/billing/submit-payment': z.object({
     orderId: strictUuid,

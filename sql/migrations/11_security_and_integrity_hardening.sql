@@ -75,6 +75,22 @@ AS $$
   );
 $$;
 
+CREATE OR REPLACE FUNCTION public.group_center_id(p_group_id UUID)
+RETURNS UUID
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT center_id
+  FROM public.groups
+  WHERE id = p_group_id
+  LIMIT 1;
+$$;
+
+REVOKE ALL ON FUNCTION public.group_center_id(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.group_center_id(UUID) TO authenticated, service_role;
+
 -- Backward-compatible 1-arg overload: requires parent role + non-null center_id
 -- + student enrollment in that same center.
 CREATE OR REPLACE FUNCTION public.is_parent_of(target_student_id UUID)
@@ -250,11 +266,10 @@ CREATE POLICY group_members_parent_read ON public.group_members
     AND EXISTS (
       SELECT 1
       FROM public.parent_relations pr
-      JOIN public.groups g ON g.id = group_members.group_id
       WHERE pr.parent_id = auth.uid()
         AND pr.student_id = group_members.student_id
         AND pr.center_id IS NOT NULL
-        AND g.center_id = pr.center_id
+        AND public.group_center_id(group_members.group_id) = pr.center_id
     )
   );
 

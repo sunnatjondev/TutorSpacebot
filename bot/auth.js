@@ -1,6 +1,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { config } from './config.js'
 
+const HEX_64_REGEX = /^[0-9a-fA-F]{64}$/
+const FUTURE_CLOCK_SKEW_SECONDS = 60
+
 function base64Url(input) {
   return Buffer.from(input)
     .toString('base64')
@@ -13,7 +16,10 @@ export function signSupabaseAppJwt(userRow) {
   if (!config.SUPABASE_JWT_SECRET) return null
 
   const nowSeconds = Math.floor(Date.now() / 1000)
-  const expiresAt = nowSeconds + config.SUPABASE_APP_JWT_TTL_SECONDS
+  const ttl = Number.isFinite(config.SUPABASE_APP_JWT_TTL_SECONDS) && config.SUPABASE_APP_JWT_TTL_SECONDS > 0
+    ? config.SUPABASE_APP_JWT_TTL_SECONDS
+    : 3600
+  const expiresAt = nowSeconds + ttl
   const header = { alg: 'HS256', typ: 'JWT' }
   const payload = {
     aud: 'authenticated',
@@ -23,7 +29,8 @@ export function signSupabaseAppJwt(userRow) {
     sub: String(userRow.id),
     role: 'authenticated',
     telegram_id: userRow.telegram_id,
-    app_role: userRow.role || 'student',
+    app_role: userRow.role || null,
+    center_id: userRow.center_id || null,
   }
 
   const unsignedToken = `${base64Url(JSON.stringify(header))}.${base64Url(JSON.stringify(payload))}`
@@ -41,14 +48,33 @@ function createAuthError(message, code) {
   return err
 }
 
+function getValidatedMaxAgeSeconds() {
+  const raw = Number(config.INIT_DATA_MAX_AGE_SECONDS)
+  if (!Number.isFinite(raw) || raw <= 0) {
+    throw createAuthError('Telegram initData expiration policy is misconfigured', 'AUTH_CONFIG_INVALID')
+  }
+  return raw
+}
+
 export function verifyTelegramInitData(initData) {
   if (typeof initData !== 'string' || !initData) {
     throw createAuthError('Telegram initData is required', 'AUTH_MISSING')
   }
 
+  if (!config.BOT_TOKEN) {
+    const err = new Error('BOT_TOKEN is not configured')
+    err.status = 500
+    err.code = 'AUTH_CONFIG_INVALID'
+    throw err
+  }
+
+  const maxAgeSeconds = getValidatedMaxAgeSeconds()
+
   const params = new URLSearchParams(initData)
   const hash = params.get('hash')
-  if (!hash) throw createAuthError('Telegram initData hash is missing', 'AUTH_INVALID')
+  if (!hash || !HEX_64_REGEX.test(hash)) {
+    throw createAuthError('Telegram initData hash is invalid', 'AUTH_INVALID')
+  }
 
   params.delete('hash')
 
@@ -66,9 +92,19 @@ export function verifyTelegramInitData(initData) {
     throw createAuthError('Telegram initData hash is invalid', 'AUTH_INVALID')
   }
 
-  const authDate = Number(params.get('auth_date') || 0)
+  const authDateRaw = params.get('auth_date')
+  const authDate = Number(authDateRaw)
   const nowSeconds = Math.floor(Date.now() / 1000)
-  if (!authDate || (config.INIT_DATA_MAX_AGE_SECONDS > 0 && nowSeconds - authDate > config.INIT_DATA_MAX_AGE_SECONDS)) {
+
+  if (!authDateRaw || !Number.isInteger(authDate) || authDate <= 0) {
+    throw createAuthError('Telegram initData auth_date is invalid', 'AUTH_INVALID')
+  }
+
+  if (authDate > nowSeconds + FUTURE_CLOCK_SKEW_SECONDS) {
+    throw createAuthError('Telegram initData auth_date is in the future', 'AUTH_INVALID')
+  }
+
+  if (nowSeconds - authDate > maxAgeSeconds) {
     throw createAuthError('Telegram initData is expired', 'AUTH_EXPIRED')
   }
 
@@ -78,7 +114,9 @@ export function verifyTelegramInitData(initData) {
   } catch {
     throw createAuthError('Telegram user payload is invalid', 'AUTH_INVALID')
   }
-  if (!telegramUser?.id) throw createAuthError('Telegram user is missing', 'AUTH_INVALID')
+  if (!telegramUser?.id || !Number.isFinite(Number(telegramUser.id))) {
+    throw createAuthError('Telegram user is missing', 'AUTH_INVALID')
+  }
 
   const startParam = params.get('start_param')
   if (startParam) {

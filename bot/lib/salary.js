@@ -1,23 +1,27 @@
+import { getZonedMonthBounds } from './time.js'
+
 export function computeSalaryAmount({ salaryType, salaryRate, lessonsCount, totalRevenue }) {
-  const rate = Number(salaryRate) || 0
+  const rawRate = Number(salaryRate)
+  const rate = Number.isFinite(rawRate) && rawRate >= 0 ? rawRate : 0
   const type = salaryType === 'percent' ? 'percent' : 'fixed'
   if (type === 'percent') {
-    return Math.round((Number(totalRevenue) || 0) * (rate / 100))
+    const pct = Math.min(rate, 100)
+    return Math.round((Math.max(Number(totalRevenue) || 0, 0)) * (pct / 100))
   }
-  return (Number(lessonsCount) || 0) * rate
+  return Math.max(Number(lessonsCount) || 0, 0) * rate
 }
 
 export async function calculateTeacherMonthlySalary(supabaseClient, { teacher, year, month, centerId = null }) {
-  const monthStart = new Date(year, month - 1, 1).toISOString()
-  const monthEnd = new Date(year, month, 0, 23, 59, 59, 999).toISOString()
+  const { startIso: monthStart, endIso: monthEnd } = getZonedMonthBounds(year, month)
+  const effectiveCenterId = centerId || teacher?.center_id || null
 
   let groupsQuery = supabaseClient
     .from('groups')
-    .select('id, name, subject')
+    .select('id, name, subject, center_id')
     .eq('teacher_id', teacher.id)
 
-  if (centerId) {
-    groupsQuery = groupsQuery.eq('center_id', centerId)
+  if (effectiveCenterId) {
+    groupsQuery = groupsQuery.eq('center_id', effectiveCenterId)
   }
 
   const { data: groups, error: groupsError } = await groupsQuery
@@ -41,14 +45,18 @@ export async function calculateTeacherMonthlySalary(supabaseClient, { teacher, y
 
     const { data: payments, error: paymentsError } = await supabaseClient
       .from('payments')
-      .select('amount')
+      .select('amount, paid_amount, status')
       .in('group_id', groupIds)
-      .eq('status', 'paid')
+      .in('status', ['paid', 'partial'])
       .eq('period_month', month)
       .eq('period_year', year)
 
     if (paymentsError) throw paymentsError
-    totalRevenue = (payments || []).reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+    totalRevenue = (payments || []).reduce((sum, p) => {
+      if (p.status === 'paid') return sum + (Number(p.amount) || 0)
+      const partialPaid = Number(p.paid_amount) || 0
+      return sum + Math.min(Math.max(partialPaid, 0), Number(p.amount) || 0)
+    }, 0)
   }
 
   const salaryType = teacher.salary_type === 'percent' ? 'percent' : 'fixed'
