@@ -71,30 +71,33 @@ Repository root: `/home/antigravity/sunnatjondev/TutorSpacebot` (commit `4a225ca
 
 ## 3. Phased Execution Roadmap
 
-### Phase 1 — Frontend API Extraction & Standalone Browser Preview (Zero Visual Changes)
+### [x] Phase 1 — Frontend API Extraction & Standalone Browser Preview (Zero Visual Changes)
+- **Status:** Complete on branch `refactor/phase-1-api-decouple` (`784c4e3`, `e419202`).
 - **Key decisions applied:**
   - JSDoc `@typedef` + `jsconfig.json` (`// @ts-check`) only on new `api/` and `telegram/` modules (no TypeScript added).
   - Gate `mockClient`, `PreviewRoleSwitcher`, and conditional stripping of `telegram-web-app.js` strictly on `VITE_PREVIEW_MOCK === 'true'` (works in both `VITE_PREVIEW_MOCK=true npm run dev` and static preview `VITE_PREVIEW_MOCK=true npm run build`).
-  - Default `npm run build` strips mock/switcher completely and preserves the real Telegram script.
+  - Default `npm run build` strips mock/switcher completely and preserves the real Telegram script (`PROD_MOCK_CHECK=CLEAN`).
   - `server: { host: true, allowedHosts: true }` configured in `tutorspace-app/vite.config.js`.
 - **Files:**
   - Add: `REFACTOR_PLAN.md`, `tutorspace-app/jsconfig.json`, `tutorspace-app/src/lib/api/{types.js,httpClient.js,mockClient.js,index.js}`, `tutorspace-app/src/lib/telegram/bridge.js`, `tutorspace-app/src/dev/PreviewRoleSwitcher.jsx`.
   - Edit: `tutorspace-app/src/lib/{backend.js,constants.js}`, `tutorspace-app/src/hooks/{useTelegram.js,telegramTheme.js,useTheme.jsx}`, `tutorspace-app/src/{App.jsx,main.jsx}`, `tutorspace-app/src/components/{RouteGuard.jsx,layout/BottomNav.jsx}`, `tutorspace-app/src/pages/{student/StudentFinance.jsx,teacher/TeacherFinance.jsx,teacher/TeacherGroups.jsx}`, `tutorspace-app/{vite.config.js,package.json,package-lock.json}`.
 - **Verification:**
-  - `npm --prefix tutorspace-app ci && npm --prefix tutorspace-app run lint`
-  - Default prod `npm --prefix tutorspace-app run build` + `grep -R "PreviewRoleSwitcher\|VITE_PREVIEW_MOCK\|mockClient" tutorspace-app/dist/` (must be empty) + confirm `telegram-web-app.js` present in `dist/index.html`.
-  - `VITE_PREVIEW_MOCK=true npm --prefix tutorspace-app run build` + confirm `telegram-web-app.js` absent in `dist/index.html` + smoke check across all 4 roles (`admin`, `teacher`, `student`, `parent`).
+  - [x] `npm --prefix tutorspace-app run lint` (`0` errors on touched files; `39` pre-existing errors / `1` warning in untouched files).
+  - [x] Default prod `npm --prefix tutorspace-app run build` + `grep` mock-absence check (`PROD_MOCK_CHECK=CLEAN`) + `telegram-web-app.js` preserved in `dist/index.html`.
+  - [x] `VITE_PREVIEW_MOCK=true npm --prefix tutorspace-app run build` + `telegram-web-app.js` stripped + 4-role browser smoke test (`admin`, `teacher`, `student`, `parent`).
 
-### Phase 2A — Entrypoint Split, Baseline Tests & SQL Hardening
+### [x] Phase 2A — Entrypoint Split, Baseline Tests & SQL Hardening
+- **Status:** Complete on branch `refactor/phase-2a-backend-split-sql`.
 - **Files:**
-  - Add: `bot/api.js` (HTTP API only — zero bot polling, zero crons), `sql/migrations/11_security_and_integrity_hardening.sql` (parent RLS `center_id` scoping + `current_user_is_parent()`, `student_badges` `center_id` RLS, `SET search_path = public` on `SECURITY DEFINER` helpers, `group_payment_summary` `security_invoker` + `period_year`, `salary_payouts` `UNIQUE(center_id, teacher_id, period_month, period_year)`, `centers.owner_id` check/unique handling, missing `CHECK` constraints, `payments` non-null/range checks, `billing_transactions`/`subscription_plans` `BIGINT`, hardened `approve_p2p_payment`, `create_manual_student_with_enrollments`, `create_center_with_trial`), `scripts/check-migrations.sh`.
-  - Edit: `bot/config.js` (`RUN_CRONS` default `false`, strict service key, `SUPERADMIN_TELEGRAM_ID`, `TIME_ZONE='Asia/Tashkent'`), `bot/worker.js` (single cron runner reusing `bot/db.js`, graceful drain + `clearInterval` handles), `bot/index.js` (bot runner decoupled from API/cron defaults, graceful shutdown), `bot/bot.js` (optional injectable notifier), `bot/railway.json` (split API/bot vs worker), `bot.env.example`, `sql/migrations/manual_student_telegram_id_nullable.sql` (remove legacy policy resurrection), `sql/README.md`.
+  - Add: `bot/api.js` (HTTP API only — zero bot polling, zero crons), `bot/Procfile`, `sql/migrations/11_security_and_integrity_hardening.sql` (parent RLS `center_id` scoping + `current_user_is_parent()`, `student_badges` `center_id` RLS, `SET search_path = public` + restricted `EXECUTE` on `SECURITY DEFINER` helpers, `group_payment_summary` `security_invoker = true` + `period_year`, `salary_payouts` `UNIQUE(center_id, teacher_id, period_month, period_year)`, `BIGINT` alignment, `payments.paid_amount`, `CHECK`/non-null guards, hardened RPCs `approve_p2p_payment`, `create_manual_student_with_enrollments`, `create_center_with_trial`), `scripts/check-migrations.sh`.
+  - Edit: `bot/config.js` (`RUN_CRONS`/`RUN_API` default `false`, strict service key refusing anon fallback, `SUPERADMIN_TELEGRAM_ID`, `TIME_ZONE='Asia/Tashkent'`), `bot/worker.js` (single cron runner reusing `bot/db.js`, graceful drain), `bot/cron.js` (interval tracking + async `stop()` handle), `bot/index.js` (uses `config.*`, respects `RUN_API`/`RUN_CRONS`, graceful shutdown), `bot/bot.js` (optional non-polling notifier + `sendBotMessage`), `bot/package.json` (`api`/`bot`/`dev:api` scripts), `bot/railway.json` (`node api.js` + `/health`), `bot.env.example`, `sql/00_SUPABASE_SCHEMA.sql`, `sql/01_CENTER_SECURITY_RLS.sql`, `sql/02_SAAS_MULTITENANT.sql` (missing `DROP POLICY IF EXISTS` idempotency fixes caught by PG 16), `sql/migrations/manual_student_telegram_id_nullable.sql` (removed legacy policy resurrection), `sql/README.md`.
 - **Verification:**
-  - `npm --prefix bot ci && npm --prefix bot test` (all existing baseline tests green).
-  - Run `scripts/check-migrations.sh` on disposable Postgres twice (clean install + idempotency).
-  - Smoke check `node bot/api.js` (`GET /health` + unauthenticated `401`) and `node bot/worker.js` without starting Telegram polling.
+  - [x] `npm --prefix bot ci && npm --prefix bot test` (`25/25` baseline passing).
+  - [x] `./scripts/check-migrations.sh` on disposable `postgres:16-alpine` (2 full passes, idempotent + all assertions passing).
+  - [x] Fail-fast check without service key (`api.js` & `worker.js` exit `1`), standalone `node bot/api.js` (`GET /health` `200`, unauth `401`, clean `SIGTERM` exit `0`), and `node bot/worker.js` (`polling=false`, clean `SIGTERM` exit `0`).
 
-### Phase 2B — Service, Security, Billing & Cron Hardening + Expanded Test Suites
+### [ ] Phase 2B — Service, Security, Billing & Cron Hardening + Expanded Test Suites
+- **Required deployment sync:** Update `bot/services/adminService.js:409` `onConflict` from `'teacher_id,period_month,period_year'` to `'center_id,teacher_id,period_month,period_year'` to match migration 11 before applying migration 11 to production.
 - **Files:**
   - Add: `bot/lib/time.js` (`Asia/Tashkent` helpers), `bot/tests/http-server.test.mjs`, `bot/tests/multi-tenant-security.test.mjs`, `bot/tests/billing-payroll-cron.test.mjs`.
   - Edit: `bot/server.js` (CORS, `try/catch` URL, byte limit/body-after-route, timeouts, safe errors), `bot/auth.js`, `bot/rateLimiter.js`, `bot/validation.js`, `bot/db.js` (deactivated check, role + `center_id` on owner guards, remove dead dupes), `bot/lib/{parentScope,securityPolicies,salary}.js`, `bot/services/{admin,auth,billing,export,group,session,student,subscription,teacher,user}Service.js`, `bot/index.js` (fix `p2p_send_noproof_`, `set_role`, `join_teacher_`, `invite_`, `claim_`, `parent_`, `lang_`, `successful_payment`, HTML escaping, command regex anchors), `bot/cron.js` (fail-closed dedupe, startup tick, `center_id` parent filter), `bot/crons/{autoBilling,generateSessions,hwDeadlineReminder,postLessonNotification,subscriptionReminder}.js`, `bot/tests/helpers/fakeSupabase.mjs` (unique/type checks `23505`/`22P02`, `maybeSingle` >1-row error, `count` before `limit`, error injection, nested joins).

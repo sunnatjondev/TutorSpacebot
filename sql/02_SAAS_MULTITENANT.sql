@@ -297,46 +297,54 @@ $$ LANGUAGE sql STABLE SECURITY DEFINER;
 
 -- Tighten older global is_admin policies from 01_CENTER_SECURITY_RLS.sql so direct client queries cannot cross tenants
 DROP POLICY IF EXISTS "users_read_self_or_admin" ON public.users;
+DROP POLICY IF EXISTS "users_read_self_or_same_center_admin" ON public.users;
 CREATE POLICY "users_read_self_or_same_center_admin" ON public.users
   FOR SELECT TO authenticated
   USING (id = auth.uid() OR (center_id IS NOT NULL AND public.is_center_admin(center_id)));
 
 DROP POLICY IF EXISTS "groups_admin_all" ON public.groups;
+DROP POLICY IF EXISTS "groups_center_admin_all" ON public.groups;
 CREATE POLICY "groups_center_admin_all" ON public.groups
   FOR ALL TO authenticated
   USING (center_id IS NOT NULL AND public.is_center_admin(center_id))
   WITH CHECK (center_id IS NOT NULL AND public.is_center_admin(center_id));
 
 DROP POLICY IF EXISTS "sessions_admin_all" ON public.sessions;
+DROP POLICY IF EXISTS "sessions_center_admin_all" ON public.sessions;
 CREATE POLICY "sessions_center_admin_all" ON public.sessions
   FOR ALL TO authenticated
   USING (EXISTS (SELECT 1 FROM public.groups g WHERE g.id = sessions.group_id AND public.is_center_admin(g.center_id)))
   WITH CHECK (EXISTS (SELECT 1 FROM public.groups g WHERE g.id = sessions.group_id AND public.is_center_admin(g.center_id)));
 
 DROP POLICY IF EXISTS "rooms_read_all" ON public.rooms;
+DROP POLICY IF EXISTS "rooms_same_center_read" ON public.rooms;
 CREATE POLICY "rooms_same_center_read" ON public.rooms
   FOR SELECT TO authenticated
   USING (center_id = public.current_user_center_id());
 
 DROP POLICY IF EXISTS "rooms_admin_write" ON public.rooms;
+DROP POLICY IF EXISTS "rooms_center_admin_write" ON public.rooms;
 CREATE POLICY "rooms_center_admin_write" ON public.rooms
   FOR ALL TO authenticated
   USING (center_id IS NOT NULL AND public.is_center_admin(center_id))
   WITH CHECK (center_id IS NOT NULL AND public.is_center_admin(center_id));
 
 DROP POLICY IF EXISTS "salary_payouts_admin_all" ON public.salary_payouts;
+DROP POLICY IF EXISTS "salary_payouts_center_admin_all" ON public.salary_payouts;
 CREATE POLICY "salary_payouts_center_admin_all" ON public.salary_payouts
   FOR ALL TO authenticated
   USING (center_id IS NOT NULL AND public.is_center_admin(center_id))
   WITH CHECK (center_id IS NOT NULL AND public.is_center_admin(center_id));
 
 DROP POLICY IF EXISTS "teacher_invites_admin_all" ON public.teacher_invites;
+DROP POLICY IF EXISTS "teacher_invites_center_admin_all" ON public.teacher_invites;
 CREATE POLICY "teacher_invites_center_admin_all" ON public.teacher_invites
   FOR ALL TO authenticated
   USING (center_id IS NOT NULL AND public.is_center_admin(center_id))
   WITH CHECK (center_id IS NOT NULL AND public.is_center_admin(center_id));
 
 DROP POLICY IF EXISTS "payments_admin_all" ON public.payments;
+DROP POLICY IF EXISTS "payments_center_admin_all" ON public.payments;
 CREATE POLICY "payments_center_admin_all" ON public.payments
   FOR ALL TO authenticated
   USING (EXISTS (SELECT 1 FROM public.groups g WHERE g.id = payments.group_id AND public.is_center_admin(g.center_id)))

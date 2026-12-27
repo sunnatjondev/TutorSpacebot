@@ -1,42 +1,33 @@
 import TelegramBot from 'node-telegram-bot-api'
-import dotenv from 'dotenv'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { setBot } from './bot.js'
 import { supabase, requireServiceSupabase, upsertTrustedTelegramUser, isSuperAdmin } from './db.js'
-import { hasSupabase, config } from './config.js'
+import { hasSupabase, config, assertServiceSupabaseConfig } from './config.js'
 import { startCronJobs } from './cron.js'
 import { autoCompleteExpiredSessions } from './services/sessionService.js'
 import { assertCanAddStudent, ensureTrialSubscriptionForCenter } from './services/subscriptionService.js'
+import { startApiServer } from './server.js'
+import { escapeHtml, escapeMarkdown, buildTelegramUserPayload } from './helpers.js'
+import { t } from './i18n.js'
 
-const __filename = fileURLToPath(import.meta.url)
-const __dirname = path.dirname(__filename)
-
-dotenv.config({ path: path.resolve(__dirname, '.env') })
-dotenv.config({ path: path.resolve(__dirname, '../bot.env') })
-
-const BOT_TOKEN = process.env.BOT_TOKEN
-const BOT_USERNAME = process.env.BOT_USERNAME || '@tutorspace_app_bot'
-const WEBAPP_URL = process.env.WEBAPP_URL || 'https://tutorspace-app.loca.lt'
-const ADMIN_TELEGRAM_ID = Number(process.env.ADMIN_TELEGRAM_ID || process.env.VITE_ADMIN_TELEGRAM_ID || 0)
+const BOT_TOKEN = config.BOT_TOKEN
+const BOT_USERNAME = config.BOT_USERNAME
+const WEBAPP_URL = config.WEBAPP_URL
+const ADMIN_TELEGRAM_ID = config.ADMIN_TELEGRAM_ID
 
 if (!BOT_TOKEN) {
   throw new Error('BOT_TOKEN is required. Add it to bot/.env or ../bot.env before starting the bot.')
 }
 
+assertServiceSupabaseConfig('bot')
+
 const bot = new TelegramBot(BOT_TOKEN, { polling: true })
 
-import { startApiServer } from './server.js'
-import { escapeHtml, escapeMarkdown, buildTelegramUserPayload } from './helpers.js'
-import { t } from './i18n.js'
-
-console.log(`TutorSpace Bot ${BOT_USERNAME} is running`)
+console.log(`TutorSpace Bot ${BOT_USERNAME} is running (tz=${config.TIME_ZONE})`)
 console.log('Mini App URL:', WEBAPP_URL)
 console.log('Supabase:', hasSupabase ? config.SUPABASE_URL : 'disabled')
 
-if (config.RUN_CRONS) {
-  startCronJobs(bot, supabase)
-} else {
+const cronHandle = config.RUN_CRONS ? startCronJobs(bot, supabase) : null
+if (!config.RUN_CRONS) {
   console.log('Cron jobs disabled in index.js (RUN_CRONS=false)')
 }
 setBot(bot)
@@ -50,7 +41,10 @@ bot.setMyCommands([
   { command: 'help', description: '❓ Help / Yordam' },
 ]).catch((e) => console.error('setMyCommands error:', e.message))
 
-startApiServer()
+const apiServer = config.RUN_API ? startApiServer() : null
+if (!config.RUN_API) {
+  console.log('API server disabled in index.js (RUN_API=false)')
+}
 
 async function getUserRow(telegramId) {
   if (!supabase) return null
@@ -1065,15 +1059,49 @@ bot.on('polling_error', (error) => {
   }
 })
 
-process.on('SIGINT', () => { bot.stopPolling(); process.exit(0) })
-process.on('SIGTERM', () => { bot.stopPolling(); process.exit(0) })
+let shuttingDown = false
+async function shutdown(signal, exitCode = 0) {
+  if (shuttingDown) return
+  shuttingDown = true
+  console.log(`Bot shutting down (${signal})...`)
+
+  const forceTimer = setTimeout(() => {
+    console.error('Bot shutdown timed out; forcing exit')
+    process.exit(exitCode || 1)
+  }, 10_000)
+  forceTimer.unref?.()
+
+  try {
+    await bot.stopPolling()
+  } catch (stopErr) {
+    console.error('Failed to stop polling:', stopErr?.message || stopErr)
+  }
+
+  if (apiServer) {
+    try {
+      await new Promise((resolve, reject) => {
+        apiServer.close((err) => (err ? reject(err) : resolve()))
+      })
+    } catch (closeErr) {
+      console.error('Failed to close API server:', closeErr?.message || closeErr)
+    }
+  }
+
+  if (cronHandle?.stop) {
+    try {
+      await cronHandle.stop()
+    } catch (cronErr) {
+      console.error('Failed to stop cron jobs:', cronErr?.message || cronErr)
+    }
+  }
+
+  process.exit(exitCode)
+}
+
+process.on('SIGINT', () => { void shutdown('SIGINT', 0) })
+process.on('SIGTERM', () => { void shutdown('SIGTERM', 0) })
 process.on('unhandledRejection', (error) => console.error('Unhandled promise rejection:', error))
 process.on('uncaughtException', (error) => {
   console.error('Uncaught exception:', error)
-  try {
-    bot.stopPolling()
-  } catch (stopErr) {
-    console.error('Failed to stop polling on uncaughtException:', stopErr)
-  }
-  process.exit(1)
+  void shutdown('uncaughtException', 1)
 })

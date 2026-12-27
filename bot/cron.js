@@ -8,16 +8,18 @@ import { t } from './i18n.js'
 export function startCronJobs(bot, supabase) {
   if (!supabase) {
     console.log('Cron disabled: Supabase not configured.')
-    return
+    return { async stop() {} }
   }
 
   console.log('Cron jobs started...')
 
   const memoryClaims = new Set()
+  const intervals = []
+  const activeTasks = new Set()
   let warnedAboutNotificationTable = false
 
   // Clean up notification dedupe cache every 24 hours to prevent memory leaks
-  setInterval(() => { memoryClaims.clear() }, 24 * 60 * 60000)
+  intervals.push(setInterval(() => { memoryClaims.clear() }, 24 * 60 * 60000))
 
   function escapeHtml(value) {
     return String(value ?? '')
@@ -30,21 +32,28 @@ export function startCronJobs(bot, supabase) {
   function startSafeInterval(name, task, intervalMs) {
     let running = false
 
-    setInterval(async () => {
+    const id = setInterval(() => {
       if (running) {
         console.warn(`${name} skipped: previous run still active.`)
         return
       }
 
       running = true
-      try {
-        await task()
-      } catch (err) {
-        console.error(`${name} error:`, err.message)
-      } finally {
-        running = false
-      }
+      const promise = (async () => {
+        try {
+          await task()
+        } catch (err) {
+          console.error(`${name} error:`, err.message)
+        } finally {
+          running = false
+          activeTasks.delete(promise)
+        }
+      })()
+      activeTasks.add(promise)
     }, intervalMs)
+
+    intervals.push(id)
+    return id
   }
 
   async function claimNotification(eventType, entityId, telegramId) {
@@ -291,4 +300,16 @@ export function startCronJobs(bot, supabase) {
   startSafeInterval('Auto-complete sessions cron', async () => {
     await autoCompleteExpiredSessions(supabase)
   }, 60 * 1000)
+
+  return {
+    async stop() {
+      for (const id of intervals) {
+        clearInterval(id)
+      }
+      intervals.length = 0
+      if (activeTasks.size > 0) {
+        await Promise.allSettled(Array.from(activeTasks))
+      }
+    },
+  }
 }

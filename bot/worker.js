@@ -1,48 +1,51 @@
 import TelegramBot from 'node-telegram-bot-api'
-import { createClient } from '@supabase/supabase-js'
-import dotenv from 'dotenv'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { config, assertServiceSupabaseConfig } from './config.js'
+import { supabase } from './db.js'
 import { startCronJobs } from './cron.js'
 import { setBot } from './bot.js'
 
-const __filename = fileURLToPath(import.meta.url)
-const __dirname = path.dirname(__filename)
+assertServiceSupabaseConfig('worker')
 
-dotenv.config({ path: path.resolve(__dirname, '.env') })
-dotenv.config({ path: path.resolve(__dirname, '../bot.env') })
-
-const BOT_TOKEN = process.env.BOT_TOKEN
-const SUPABASE_URL = process.env.SUPABASE_URL
-const rawSupabaseServiceKey = process.env.SUPABASE_SERVICE_KEY
-const SUPABASE_SERVICE_KEY = rawSupabaseServiceKey && !rawSupabaseServiceKey.includes('YOUR_SERVICE_ROLE_KEY')
-  ? rawSupabaseServiceKey
-  : ''
-
-if (!BOT_TOKEN) {
+if (!config.BOT_TOKEN) {
   throw new Error('BOT_TOKEN is required. Add it to bot/.env or ../bot.env before starting the worker.')
 }
 
-if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) {
-  throw new Error('SUPABASE_URL and a valid SUPABASE_SERVICE_KEY are required for the worker. Refusing to fall back to SUPABASE_ANON_KEY.')
-}
-
-// Worker only sends messages, NO polling to avoid conflicting with the main bot process
-const bot = new TelegramBot(BOT_TOKEN, { polling: false })
-const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY)
-
+// Worker only sends messages, NO polling to avoid conflicting with the bot process
+const bot = new TelegramBot(config.BOT_TOKEN, { polling: false })
 setBot(bot)
 
-console.log('TutorSpace Background Worker process started')
+console.log(`TutorSpace Background Worker started (polling=false, tz=${config.TIME_ZONE})`)
 console.log('Supabase connected for crons (service_role)')
 
-startCronJobs(bot, supabase)
+const cronHandle = startCronJobs(bot, supabase)
 
-// Keep process alive
-process.on('SIGINT', () => { process.exit(0) })
-process.on('SIGTERM', () => { process.exit(0) })
+let shuttingDown = false
+async function shutdown(signal) {
+  if (shuttingDown) return
+  shuttingDown = true
+  console.log(`Worker shutting down (${signal})...`)
+
+  const forceTimer = setTimeout(() => {
+    console.error('Worker shutdown timed out; forcing exit')
+    process.exit(1)
+  }, 10_000)
+  forceTimer.unref?.()
+
+  try {
+    if (cronHandle?.stop) {
+      await cronHandle.stop()
+    }
+    process.exit(0)
+  } catch (err) {
+    console.error('Worker shutdown error:', err)
+    process.exit(1)
+  }
+}
+
+process.on('SIGINT', () => { void shutdown('SIGINT') })
+process.on('SIGTERM', () => { void shutdown('SIGTERM') })
 process.on('unhandledRejection', (error) => console.error('Worker unhandled promise rejection:', error))
 process.on('uncaughtException', (error) => {
   console.error('Worker uncaught exception:', error)
-  process.exit(1)
+  void shutdown('uncaughtException')
 })
