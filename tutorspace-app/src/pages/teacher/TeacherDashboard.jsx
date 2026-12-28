@@ -1016,7 +1016,7 @@ export default function TeacherDashboard() {
             )}
 
             {/* Hero Expressive Card: Monthly Revenue + Single Primary Action (SplitButton) */}
-            <Card expressive className="stagger-item space-y-4">
+            <Card expressive className="stagger-item relative z-30 space-y-4">
               <div className="flex items-start justify-between gap-2">
                 <button
                   type="button"
