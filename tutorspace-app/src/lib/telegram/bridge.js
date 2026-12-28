@@ -259,12 +259,14 @@ function updateViewportInsets(tg) {
   if (typeof document === 'undefined' || !tg) return
   const contentInset = tg.contentSafeAreaInset
   const safeInset = tg.safeAreaInset
-  const top = contentInset?.top || safeInset?.top || 0
-  const bottom = contentInset?.bottom || safeInset?.bottom || 0
-  if (top > 0) {
+  const hasTop = contentInset?.top != null || safeInset?.top != null
+  const hasBottom = contentInset?.bottom != null || safeInset?.bottom != null
+  const top = (Number(safeInset?.top) || 0) + (Number(contentInset?.top) || 0)
+  const bottom = Math.max(Number(safeInset?.bottom) || 0, Number(contentInset?.bottom) || 0)
+  if (hasTop) {
     document.documentElement.style.setProperty('--tg-content-safe-area-top', `${top}px`)
   }
-  if (bottom > 0) {
+  if (hasBottom) {
     document.documentElement.style.setProperty('--tg-safe-area-bottom', `${bottom}px`)
   }
 }

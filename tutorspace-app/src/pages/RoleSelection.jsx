@@ -91,8 +91,9 @@ export default function RoleSelection() {
   if (step === 'welcome') {
     return (
       <div
-        className="min-h-screen bg-surface-lowest text-on-surface relative overflow-hidden flex flex-col justify-between px-5 pt-10 pb-8"
+        className="min-h-screen bg-surface-lowest text-on-surface relative overflow-hidden flex flex-col justify-between px-5 pt-4"
         style={{
+          paddingBottom: 'max(28px, calc(var(--tg-safe-area-bottom) + 20px))',
           backgroundImage:
             'radial-gradient(ellipse 80% 50% at 50% 24%, color-mix(in srgb, var(--primary) 16%, transparent) 0%, transparent 72%)',
         }}
@@ -182,8 +183,9 @@ export default function RoleSelection() {
 
   return (
     <div
-      className="min-h-screen bg-surface-lowest text-on-surface flex flex-col justify-between px-5 pt-6 pb-8"
+      className="min-h-screen bg-surface-lowest text-on-surface flex flex-col justify-between px-5 pt-3"
       style={{
+        paddingBottom: 'max(28px, calc(var(--tg-safe-area-bottom) + 20px))',
         backgroundImage:
           'radial-gradient(ellipse 75% 36% at 50% 0%, color-mix(in srgb, var(--primary) 10%, transparent) 0%, transparent 72%)',
       }}
