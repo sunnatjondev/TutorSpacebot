@@ -542,6 +542,41 @@ h1, h2, h3, .font-serif {
 .stagger-item:nth-child(5) { animation-delay: 160ms; }
 .stagger-item:nth-child(6) { animation-delay: 200ms; }
 
+/* Welcome screen entrance & ambient motion (GPU transform + opacity only) */
+@keyframes tsWelcomePop {
+  0% { opacity: 0; transform: translateY(18px) scale(0.84); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes tsWelcomeFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+@keyframes tsWelcomeRing {
+  0% { transform: scale(0.92); opacity: 0.45; }
+  70% { transform: scale(1.28); opacity: 0; }
+  100% { transform: scale(1.28); opacity: 0; }
+}
+@keyframes tsWelcomeRise {
+  0% { opacity: 0; transform: translateY(16px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+.ts-welcome-emblem {
+  animation:
+    tsWelcomePop 560ms var(--motion-spring) both,
+    tsWelcomeFloat 3.6s ease-in-out 600ms infinite;
+}
+.ts-welcome-ring {
+  animation: tsWelcomeRing 2.8s var(--motion-standard) 400ms infinite;
+}
+.ts-welcome-rise {
+  opacity: 0;
+  animation: tsWelcomeRise 420ms var(--motion-spring) both;
+}
+.ts-welcome-delay-1 { animation-delay: 120ms; }
+.ts-welcome-delay-2 { animation-delay: 220ms; }
+.ts-welcome-delay-3 { animation-delay: 320ms; }
+.ts-welcome-delay-4 { animation-delay: 420ms; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

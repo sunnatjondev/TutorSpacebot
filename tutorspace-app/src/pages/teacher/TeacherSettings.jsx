@@ -5,6 +5,7 @@ import { Bell, Globe, Trash2, Moon, Sun, CreditCard, ChevronRight } from 'lucide
 import { useTheme } from '../../hooks/useTheme.jsx'
 import { BottomNav } from '../../components/layout/BottomNav'
 import { Avatar } from '../../components/ui/Avatar'
+import { Modal } from '../../components/ui/Modal'
 import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
@@ -40,6 +41,9 @@ export default function TeacherSettings() {
   })
 
   const [notificationOverrides, setNotificationOverrides] = useState({})
+  const [ownerDeleteModalOpen, setOwnerDeleteModalOpen] = useState(false)
+  const [ownerDeleteText, setOwnerDeleteText] = useState('')
+  const [deletingOwner, setDeletingOwner] = useState(false)
   const lessonReminders = notificationOverrides.lesson_reminders_enabled ?? dbUser?.lesson_reminders_enabled ?? true
   const paymentAlerts = notificationOverrides.payment_alerts_enabled ?? dbUser?.payment_alerts_enabled ?? true
   const postLesson = notificationOverrides.post_lesson_enabled ?? dbUser?.post_lesson_enabled ?? false
@@ -98,24 +102,52 @@ export default function TeacherSettings() {
     }
   }
 
+  const ownerDeleteKeyword = t('settings.ownerDeleteKeyword')
+  const ownerDeleteMatched = ownerDeleteText.trim().toUpperCase() === ownerDeleteKeyword.toUpperCase()
+
   const handleDeleteAccount = async () => {
     haptic?.heavy?.()
     const confirmed = await showConfirm(t('settings.deleteTeacherConfirm'))
-    if (confirmed) {
-      try {
-        await deleteUserAccount()
-        clearAccountStorage()
-        navigate('/', { replace: true })
-        haptic?.success?.()
-      } catch (err) {
-        haptic?.error?.()
-        const msg = err?.message || ''
-        if (msg === 'center_owner_delete_requires_transfer_or_confirm') {
-          await showAlert(t('settings.ownerDeleteBlocked'))
-        } else {
-          await showAlert(`${t('errors.generic')}: ${msg}`)
-        }
+    if (!confirmed) return
+
+    if (isAdmin) {
+      setOwnerDeleteText('')
+      setOwnerDeleteModalOpen(true)
+      return
+    }
+
+    try {
+      await deleteUserAccount()
+      clearAccountStorage()
+      navigate('/', { replace: true })
+      haptic?.success?.()
+    } catch (err) {
+      haptic?.error?.()
+      const msg = err?.message || ''
+      if (msg === 'center_owner_delete_requires_transfer_or_confirm') {
+        setOwnerDeleteText('')
+        setOwnerDeleteModalOpen(true)
+      } else {
+        await showAlert(`${t('errors.generic')}: ${msg}`)
       }
+    }
+  }
+
+  const handleConfirmOwnerDelete = async () => {
+    if (!ownerDeleteMatched || deletingOwner) return
+    setDeletingOwner(true)
+    haptic?.heavy?.()
+    try {
+      await deleteUserAccount({ confirmDeleteCenter: true })
+      clearAccountStorage()
+      setOwnerDeleteModalOpen(false)
+      navigate('/', { replace: true })
+      haptic?.success?.()
+    } catch (err) {
+      haptic?.error?.()
+      await showAlert(`${t('errors.generic')}: ${err?.message || ''}`)
+    } finally {
+      setDeletingOwner(false)
     }
   }
 
@@ -268,6 +300,51 @@ export default function TeacherSettings() {
         </div>
       </div>
       
+      <Modal
+        isOpen={ownerDeleteModalOpen}
+        onClose={() => {
+          if (!deletingOwner) setOwnerDeleteModalOpen(false)
+        }}
+        title={t('settings.ownerDeleteStep2Title')}
+      >
+        <div className="space-y-4">
+          <p className="text-m3-body-md text-on-surface-variant leading-relaxed">
+            {t('settings.ownerDeleteStep2Desc', { word: ownerDeleteKeyword })}
+          </p>
+          <input
+            type="text"
+            value={ownerDeleteText}
+            onChange={(e) => setOwnerDeleteText(e.target.value)}
+            placeholder={ownerDeleteKeyword}
+            autoComplete="off"
+            autoCapitalize="characters"
+            className="m3-input"
+          />
+          <div className="flex gap-2 pt-1">
+            <button
+              type="button"
+              disabled={deletingOwner}
+              onClick={() => setOwnerDeleteModalOpen(false)}
+              className="m3-btn-tonal flex-1"
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={!ownerDeleteMatched || deletingOwner}
+              onClick={handleConfirmOwnerDelete}
+              className="flex-1 h-12 rounded-full font-bold text-sm transition-opacity disabled:opacity-40"
+              style={{
+                backgroundColor: 'var(--error)',
+                color: 'var(--on-error)',
+              }}
+            >
+              {deletingOwner ? t('common.loading') : t('settings.ownerDeleteConfirmBtn')}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
       <BottomNav role={isAdmin ? 'admin' : 'teacher'} />
     </div>
   )
