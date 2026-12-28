@@ -356,6 +356,10 @@ const ru = {
     "exportPayments": "CSV оплат",
     "exportStudents": "CSV студентов",
     "exportAttendance": "CSV посещаемости",
+    "exportTitle": "Экспорт данных",
+    "exportBtn": "CSV",
+    "tabPayments": "Оплаты",
+    "tabAnalytics": "Аналитика",
     "exportError": "Ошибка экспорта",
     "voidPayment": "Аннулировать оплату",
     "voidReason": "Причина аннулирования",
@@ -667,7 +671,8 @@ const ru = {
     "noGroups": "Вам пока не назначены группы",
     "earnedNow": "Получено сейчас",
     "pendingPotential": "Ожидаемый потенциал",
-    "unpaidInvoices": "Неоплаченные счета"
+    "unpaidInvoices": "Неоплаченные счета",
+    "selectPeriod": "Выберите период"
   },
   "subscription": {
     "title": "Подписка",

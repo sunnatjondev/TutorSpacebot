@@ -356,6 +356,10 @@ const uz = {
     "exportPayments": "To'lovlar CSV",
     "exportStudents": "Talabalar CSV",
     "exportAttendance": "Davomat CSV",
+    "exportTitle": "Ma'lumotlarni eksport qilish",
+    "exportBtn": "CSV",
+    "tabPayments": "To'lovlar",
+    "tabAnalytics": "Analitika",
     "exportError": "Eksport xatosi",
     "voidPayment": "To'lovni bekor qilish",
     "voidReason": "Bekor qilish sababi",
@@ -364,7 +368,7 @@ const uz = {
     "thisMonth": "Shu oy",
     "prevMonth": "O'tgan oy",
     "allPeriods": "Barchasi",
-    "received": "Keltirilgan",
+    "received": "Tushum",
     "debts": "Qarzdorlik",
     "remindDebtors": "Qarzdorlarga eslatish ({count})",
     "allPaid": "Barcha to'lovlar qabul qilingan",
@@ -667,7 +671,8 @@ const uz = {
     "noGroups": "Sizga hali guruh biriktirilmagan",
     "earnedNow": "Hozir olingan",
     "pendingPotential": "Kutilayotgan potensial",
-    "unpaidInvoices": "To'lanmagan hisoblar"
+    "unpaidInvoices": "To'lanmagan hisoblar",
+    "selectPeriod": "Davrni tanlang"
   },
   "subscription": {
     "title": "Obuna",

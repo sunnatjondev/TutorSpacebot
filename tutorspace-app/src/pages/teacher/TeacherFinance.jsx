@@ -1,10 +1,20 @@
 import { useState } from 'react'
-import { useLocation } from 'react-router-dom'
-import { CheckCircle, XCircle, Download, Bell, Users } from 'lucide-react'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import {
+  CheckCircle,
+  XCircle,
+  Download,
+  Bell,
+  Users,
+  Wallet,
+  BarChart3,
+  TrendingUp,
+  AlertCircle,
+} from 'lucide-react'
 import { BottomNav } from '../../components/layout/BottomNav'
 import { Avatar } from '../../components/ui/Avatar'
 import { Modal } from '../../components/ui/Modal'
-import { useTelegram } from '../../hooks/useTelegram'
+import { useTelegram, useTelegramBackButton } from '../../hooks/useTelegram'
 import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useI18n } from '../../i18n/index.jsx'
 import { formatUZS } from '../../utils/currency'
@@ -12,6 +22,7 @@ import { useTeacherPayments, useRecordPayment, useVoidPayment, useExportData } f
 import { remindDebtors, remindStudent } from '../../lib/backend'
 import { subscriptionErrorMessage } from '../../utils/subscriptionErrors'
 import { formatZonedDate, getZonedNowParts, getZonedParts } from '../../utils/timezone'
+import { AnalyticsPanel } from './finance/AnalyticsPanel'
 
 function remainingBalance(payment) {
   const invoice = Number(payment?.amount) || 0
@@ -187,15 +198,30 @@ function MarkPaymentModal({ student, onClose, onPaid, t, lang, haptic, showAlert
   )
 }
 
-export default function TeacherFinance() {
+export default function TeacherFinance({ defaultSection = 'payments' }) {
   const { user, haptic, openTelegramLink, showAlert, showConfirm } = useTelegram()
   const { t, lang } = useI18n()
   const location = useLocation()
+  const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const isAdmin = location.pathname.startsWith('/admin')
+  const tabParam = searchParams.get('tab')
+  const activeSection = tabParam === 'analytics' || tabParam === 'payments' ? tabParam : defaultSection
+
+  useTelegramBackButton(() => navigate(isAdmin ? '/admin/home' : '/teacher/home'))
+
+  const setActiveSection = (nextSection) => {
+    haptic?.selection?.()
+    const next = new URLSearchParams(searchParams)
+    next.set('tab', nextSection)
+    setSearchParams(next, { replace: true })
+  }
+
   const [activeFilter, setActiveFilter] = useState('all')
   const [monthFilter, setMonthFilter] = useState('current')
   const [markStudent, setMarkStudent] = useState(null)
   const [selectedPayment, setSelectedPayment] = useState(null)
+  const [exportModalOpen, setExportModalOpen] = useState(false)
   const [reminding, setReminding] = useState(false)
   const [remindResult, setRemindResult] = useState(null)
   const [sendingReminder, setSendingReminder] = useState(false)
@@ -222,6 +248,7 @@ export default function TeacherFinance() {
         document.body.removeChild(link)
         URL.revokeObjectURL(url)
         haptic?.success?.()
+        setExportModalOpen(false)
       }
     } catch (err) {
       await showAlert(err?.message || t('teacherFinance.exportError'))
@@ -255,12 +282,14 @@ export default function TeacherFinance() {
     { key: 'unpaid', label: t('teacherFinance.filterUnpaid') },
   ]
 
-  const totalEarned = displayPayments
-    .filter((payment) => payment.status === 'paid')
-    .reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0)
+  const totalEarned = displayPayments.reduce((sum, payment) => {
+    if (payment.status === 'paid') return sum + (Number(payment.amount) || 0)
+    if (payment.status === 'partial') return sum + (Number(payment.paid_amount) || 0)
+    return sum
+  }, 0)
   const totalUnpaid = displayPayments
-    .filter((payment) => payment.status === 'unpaid')
-    .reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0)
+    .filter((payment) => payment.status === 'unpaid' || payment.status === 'partial')
+    .reduce((sum, payment) => sum + remainingBalance(payment), 0)
   const unpaidPaymentsCount = displayPayments
     .filter((payment) => payment.status === 'unpaid' || payment.status === 'partial').length
 
@@ -323,34 +352,64 @@ export default function TeacherFinance() {
 
   return (
     <div className="flex flex-col min-h-screen bg-surface-lowest">
-      <div className="page-wrapper px-4 pt-12 pb-28">
-        <div className="mb-5 flex justify-between items-start">
-          <div>
-            <h1 className="m3-display-md">{t('teacherFinance.title')}</h1>
-            <p className="text-on-surface-variant text-sm">{t('teacherFinance.subtitle')}</p>
+      <div className="page-wrapper px-4 pt-4 pb-28">
+        {/* Clean compact header */}
+        <header className="mb-4 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="m3-display-md truncate">{t('teacherFinance.title')}</h1>
+            <p className="text-m3-body-sm text-on-surface-variant truncate">{t('teacherFinance.subtitle')}</p>
           </div>
-          <div className="flex flex-col items-end gap-1.5">
-            <button 
-              onClick={() => handleExport('payments')}
-              disabled={exportData.isPending}
-              className="shrink-0 whitespace-nowrap bg-surface-high/70 border border-[#8b5cf6]/30 text-on-surface hover:border-[#8b5cf6]/50 px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition-[transform,background-color,color,border-color,opacity]"
-            >
-              <Download size={14} className="text-primary" /> 
-              <span>{exportData.isPending ? t('common.loading') : t('teacherFinance.exportPayments')}</span>
-            </button>
-            <div className="flex gap-1">
-              <button type="button" disabled={exportData.isPending} onClick={() => handleExport('students')} className="text-[10px] font-bold text-primary">
-                {t('teacherFinance.exportStudents')}
+          <button
+            type="button"
+            onClick={() => {
+              haptic?.light?.()
+              setExportModalOpen(true)
+            }}
+            disabled={exportData.isPending}
+            className="m3-btn-sm-tonal shrink-0 px-3.5 gap-1.5"
+          >
+            <Download size={15} className="text-primary" />
+            <span>{exportData.isPending ? t('common.loading') : t('teacherFinance.exportBtn')}</span>
+          </button>
+        </header>
+
+        {/* Segmented M3 tab bar: To'lovlar | Analitika */}
+        <div
+          role="tablist"
+          aria-label={t('teacherFinance.title')}
+          className="grid grid-cols-2 gap-1 p-1 rounded-full bg-surface-container border border-outline-variant/40 mb-5"
+        >
+          {[
+            { id: 'payments', label: t('teacherFinance.tabPayments'), Icon: Wallet },
+            { id: 'analytics', label: t('teacherFinance.tabAnalytics'), Icon: BarChart3 },
+          ].map(({ id, label, Icon }) => {
+            const active = activeSection === id
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveSection(id)}
+                className={`m3-press h-10 rounded-full text-m3-label-lg flex items-center justify-center gap-1.5 transition-colors ${
+                  active
+                    ? 'bg-primary text-on-primary shadow-sm'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                <Icon size={16} aria-hidden="true" />
+                <span>{label}</span>
               </button>
-              <button type="button" disabled={exportData.isPending} onClick={() => handleExport('attendance')} className="text-[10px] font-bold text-primary">
-                {t('teacherFinance.exportAttendance')}
-              </button>
-            </div>
-          </div>
+            )
+          })}
         </div>
 
+        {activeSection === 'analytics' ? (
+          <AnalyticsPanel telegramId={telegramId} t={t} lang={lang} />
+        ) : (
+        <>
         {/* Month filter chips */}
-        <div className="flex gap-2 mb-4">
+        <div className="flex gap-2 mb-4 overflow-x-auto pb-0.5">
           {[
             { key: 'current', label: t('teacherFinance.thisMonth') },
             { key: 'prev', label: t('teacherFinance.prevMonth') },
@@ -358,11 +417,12 @@ export default function TeacherFinance() {
           ].map((item) => (
             <button
               key={item.key}
+              type="button"
               onClick={() => { setMonthFilter(item.key); haptic?.selection() }}
-              className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors duration-200 ${
+              className={`m3-press px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition-colors duration-200 ${
                 monthFilter === item.key
-                  ? 'bg-primary text-on-primary shadow-xs'
-                  : 'bg-surface-high text-on-surface-variant'
+                  ? 'bg-secondary-container text-on-secondary-container'
+                  : 'bg-surface-container text-on-surface-variant border border-outline-variant/40'
               }`}
             >
               {item.label}
@@ -370,15 +430,33 @@ export default function TeacherFinance() {
           ))}
         </div>
 
-        {/* Summary cards — clean, minimal */}
+        {/* Summary cards — matching Analytics M3 style */}
         <div className="grid grid-cols-2 gap-3 mb-4">
-          <div className="m3-card p-4 flex flex-col justify-between h-24">
-            <p className="text-[10px] uppercase font-semibold text-on-surface-variant tracking-wider">{t('teacherFinance.received')}</p>
-            <p className="text-xl font-bold text-paid-green">{formatUZS(totalEarned, true, lang)}</p>
+          <div className="m3-card p-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-m3-label-sm uppercase text-on-surface-variant truncate">
+                {t('teacherFinance.received')}
+              </p>
+              <div className="w-7 h-7 rounded-xl bg-success-container text-on-success-container flex items-center justify-center shrink-0">
+                <TrendingUp size={14} aria-hidden="true" />
+              </div>
+            </div>
+            <p className="text-lg font-extrabold text-success tabular-nums truncate">
+              {formatUZS(totalEarned, false, lang)}
+            </p>
           </div>
-          <div className="m3-card p-4 flex flex-col justify-between h-24">
-            <p className="text-[10px] uppercase font-semibold text-on-surface-variant tracking-wider">{t('teacherFinance.debts')}</p>
-            <p className="text-xl font-bold text-debt-red">{formatUZS(totalUnpaid, true, lang)}</p>
+          <div className="m3-card p-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-m3-label-sm uppercase text-on-surface-variant truncate">
+                {t('teacherFinance.debts')}
+              </p>
+              <div className="w-7 h-7 rounded-xl bg-error-container text-on-error-container flex items-center justify-center shrink-0">
+                <AlertCircle size={14} aria-hidden="true" />
+              </div>
+            </div>
+            <p className="text-lg font-extrabold text-error tabular-nums truncate">
+              {formatUZS(totalUnpaid, false, lang)}
+            </p>
           </div>
         </div>
 
@@ -388,17 +466,17 @@ export default function TeacherFinance() {
             <button
               onClick={handleMassRemind}
               disabled={reminding}
-              className="w-full h-11 mb-4 rounded-2xl bg-brand text-on-primary font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition-[transform,background-color,color,border-color,opacity] shadow-xs disabled:opacity-50"
+              className="m3-btn-filled w-full h-11 mb-4 rounded-2xl text-sm flex items-center justify-center gap-2 disabled:opacity-50"
             >
               <Bell size={16} />
               <span>
-                {reminding 
+                {reminding
                   ? t('common.sending')
                   : t('teacherFinance.remindDebtors', { count: unpaidPaymentsCount })}
               </span>
             </button>
           ) : (
-            <div className="w-full h-10 mb-4 rounded-2xl bg-paid-green/10 border border-paid-green/20 text-paid-green font-semibold text-xs flex items-center justify-center gap-1.5">
+            <div className="w-full h-10 mb-4 rounded-2xl bg-success-container/60 border border-success/25 text-success font-semibold text-xs flex items-center justify-center gap-1.5">
               <CheckCircle size={14} />
               <span>{t('teacherFinance.allPaid')}</span>
             </div>
@@ -518,6 +596,8 @@ export default function TeacherFinance() {
             </div>
           )}
         </div>
+        </>
+        )}
       </div>
 
       <Modal isOpen={!!selectedPayment} onClose={() => setSelectedPayment(null)} title={t('common.details')}>
@@ -628,6 +708,29 @@ export default function TeacherFinance() {
             </button>
           </div>
         )}
+      </Modal>
+
+      <Modal isOpen={exportModalOpen} onClose={() => setExportModalOpen(false)} title={t('teacherFinance.exportTitle')}>
+        <div className="space-y-2.5">
+          {[
+            { type: 'payments', label: t('teacherFinance.exportPayments') },
+            { type: 'students', label: t('teacherFinance.exportStudents') },
+            { type: 'attendance', label: t('teacherFinance.exportAttendance') },
+          ].map((item) => (
+            <button
+              key={item.type}
+              type="button"
+              disabled={exportData.isPending}
+              onClick={() => handleExport(item.type)}
+              className="m3-press w-full flex items-center gap-3 p-4 rounded-2xl bg-surface-high border border-outline-variant/40 text-left"
+            >
+              <div className="w-10 h-10 rounded-xl bg-primary/15 text-primary flex items-center justify-center shrink-0">
+                <Download size={18} />
+              </div>
+              <span className="m3-title-sm text-on-surface flex-1">{item.label}</span>
+            </button>
+          ))}
+        </div>
       </Modal>
 
       <BottomNav role={isAdmin ? 'admin' : 'teacher'} />

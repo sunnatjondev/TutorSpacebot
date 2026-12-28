@@ -93,6 +93,7 @@ export function BottomNav({ role = 'teacher' }) {
       {tabs.map((tab) => {
         const Icon = tab.icon
         const isActive = location.pathname.startsWith(tab.path)
+          || (tab.path === '/admin/finance' && location.pathname.startsWith('/admin/analytics'))
 
         return (
           <button

@@ -2,8 +2,11 @@ import { useState } from 'react'
 import {
   Coins,
   Layers,
+  Calendar,
+  ChevronDown,
 } from 'lucide-react'
 import { BottomNav } from '../../components/layout/BottomNav'
+import { Modal } from '../../components/ui/Modal'
 import { QueryErrorState } from '../../components/ui/m3/QueryErrorState'
 import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
@@ -18,6 +21,7 @@ export default function TeacherSalary() {
   const now = getZonedNowParts()
   const [selectedMonth, setSelectedMonth] = useState(now.month)
   const [selectedYear, setSelectedYear] = useState(now.year)
+  const [periodPickerOpen, setPeriodPickerOpen] = useState(false)
 
   const { data, isLoading, isError, error, refetch, isFetching } = useTeacherSalary(user?.id, selectedMonth, selectedYear)
 
@@ -61,51 +65,37 @@ export default function TeacherSalary() {
   return (
     <div className="min-h-screen bg-surface-lowest pb-28 text-on-surface">
       {/* Top Header */}
-      <header className="sticky top-0 z-20 border-b border-outline-variant/30 bg-surface/80 px-5 py-4 backdrop-blur-md">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-brand/10 text-brand shadow-glow-sm">
-              <Coins size={24} />
+      <header className="sticky top-0 z-20 border-b border-outline-variant/30 bg-surface/90 px-4 py-3.5 backdrop-blur-md">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-primary/15 text-primary">
+              <Coins size={20} />
             </div>
-            <div>
-              <h1 className="text-lg font-bold text-on-surface">
+            <div className="min-w-0">
+              <h1 className="m3-title-md text-on-surface truncate">
                 {t('salary.title')}
               </h1>
-              <p className="text-xs text-on-surface-variant">
+              <p className="text-xs text-on-surface-variant truncate">
                 {t('salary.subtitle')}
               </p>
             </div>
           </div>
 
-          {/* Month & Year selectors */}
-          <div className="flex gap-1.5">
-            <select
-              value={selectedMonth}
-              onChange={(e) => {
-                haptic?.selection()
-                setSelectedMonth(Number(e.target.value))
-              }}
-              className="rounded-lg border border-outline-variant/60 bg-surface px-2 py-1 text-xs font-bold text-on-surface"
-            >
-              {[...Array(12)].map((_, i) => (
-                <option key={i + 1} value={i + 1}>
-                  {getZonedMonthLabel(i + 1, lang, 'short')}
-                </option>
-              ))}
-            </select>
-            <select
-              value={selectedYear}
-              onChange={(e) => {
-                haptic?.selection()
-                setSelectedYear(Number(e.target.value))
-              }}
-              className="rounded-lg border border-outline-variant/60 bg-surface px-2 py-1 text-xs font-bold text-on-surface"
-            >
-              {[now.year - 1, now.year, now.year + 1].map((yr) => (
-                <option key={yr} value={yr}>{yr}</option>
-              ))}
-            </select>
-          </div>
+          {/* Compact M3 period picker trigger (replaces ugly native Android select) */}
+          <button
+            type="button"
+            onClick={() => {
+              haptic?.selection?.()
+              setPeriodPickerOpen(true)
+            }}
+            className="m3-press shrink-0 inline-flex items-center gap-1.5 rounded-full bg-surface-container border border-outline-variant/50 px-3 py-2 text-xs font-bold text-on-surface"
+          >
+            <Calendar size={14} className="text-primary shrink-0" />
+            <span className="capitalize whitespace-nowrap">
+              {getZonedMonthLabel(selectedMonth, lang, 'short')} {selectedYear}
+            </span>
+            <ChevronDown size={14} className="text-on-surface-variant shrink-0" />
+          </button>
         </div>
       </header>
 
@@ -210,6 +200,62 @@ export default function TeacherSalary() {
           )}
         </section>
       </main>
+
+      <Modal
+        isOpen={periodPickerOpen}
+        onClose={() => setPeriodPickerOpen(false)}
+        title={t('salary.selectPeriod')}
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-3 gap-2">
+            {[now.year - 1, now.year, now.year + 1].map((yr) => {
+              const active = selectedYear === yr
+              return (
+                <button
+                  key={yr}
+                  type="button"
+                  onClick={() => {
+                    haptic?.selection?.()
+                    setSelectedYear(yr)
+                  }}
+                  className={`m3-press h-10 rounded-full text-sm font-bold tabular-nums transition-colors ${
+                    active
+                      ? 'bg-primary text-on-primary'
+                      : 'bg-surface-high text-on-surface-variant border border-outline-variant/40'
+                  }`}
+                >
+                  {yr}
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            {[...Array(12)].map((_, i) => {
+              const monthNum = i + 1
+              const active = selectedMonth === monthNum
+              return (
+                <button
+                  key={monthNum}
+                  type="button"
+                  onClick={() => {
+                    haptic?.selection?.()
+                    setSelectedMonth(monthNum)
+                    setPeriodPickerOpen(false)
+                  }}
+                  className={`m3-press h-11 rounded-2xl text-sm font-semibold capitalize transition-colors ${
+                    active
+                      ? 'bg-secondary-container text-on-secondary-container font-bold border border-primary/40'
+                      : 'bg-surface-high text-on-surface border border-outline-variant/30'
+                  }`}
+                >
+                  {getZonedMonthLabel(monthNum, lang, 'short')}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      </Modal>
 
       <BottomNav role="teacher" />
     </div>

@@ -1022,7 +1022,7 @@ export default function TeacherDashboard() {
                   type="button"
                   onClick={() => {
                     haptic?.selection?.()
-                    navigate('/teacher/analytics')
+                    navigate('/teacher/finance?tab=analytics')
                   }}
                   className="m3-press text-left min-w-0 flex-1 rounded-lg"
                 >
