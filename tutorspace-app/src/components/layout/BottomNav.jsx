@@ -8,7 +8,6 @@ import {
   Settings,
   GraduationCap,
   Building2,
-  Coins,
 } from 'lucide-react'
 import { useI18n } from '../../i18n/index.jsx'
 import { useTelegram } from '../../hooks/useTelegram'
@@ -26,7 +25,7 @@ const teacherPaths = [
   { icon: LayoutDashboard, path: '/teacher/home', key: 'nav.home' },
   { icon: Users, path: '/teacher/groups', key: 'nav.groups' },
   { icon: CalendarDays, path: '/teacher/schedule', key: 'nav.schedule' },
-  { icon: Coins, path: '/teacher/salary', key: 'nav.salary' },
+  { icon: Wallet, path: '/teacher/finance', key: 'nav.finance' },
   { icon: Settings, path: '/teacher/settings', key: 'nav.settings' },
 ]
 
@@ -94,6 +93,10 @@ export function BottomNav({ role = 'teacher' }) {
         const Icon = tab.icon
         const isActive = location.pathname.startsWith(tab.path)
           || (tab.path === '/admin/finance' && location.pathname.startsWith('/admin/analytics'))
+          || (tab.path === '/teacher/finance' && (
+            location.pathname.startsWith('/teacher/analytics')
+            || location.pathname.startsWith('/teacher/salary')
+          ))
 
         return (
           <button

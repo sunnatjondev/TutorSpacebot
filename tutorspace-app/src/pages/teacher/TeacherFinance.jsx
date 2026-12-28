@@ -8,6 +8,7 @@ import {
   Users,
   Wallet,
   BarChart3,
+  Coins,
   TrendingUp,
   AlertCircle,
 } from 'lucide-react'
@@ -23,6 +24,7 @@ import { remindDebtors, remindStudent } from '../../lib/backend'
 import { subscriptionErrorMessage } from '../../utils/subscriptionErrors'
 import { formatZonedDate, getZonedNowParts, getZonedParts } from '../../utils/timezone'
 import { AnalyticsPanel } from './finance/AnalyticsPanel'
+import { SalaryPanel } from './finance/SalaryPanel'
 
 function remainingBalance(payment) {
   const invoice = Number(payment?.amount) || 0
@@ -206,7 +208,10 @@ export default function TeacherFinance({ defaultSection = 'payments' }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const isAdmin = location.pathname.startsWith('/admin')
   const tabParam = searchParams.get('tab')
-  const activeSection = tabParam === 'analytics' || tabParam === 'payments' ? tabParam : defaultSection
+  const allowedTabs = isAdmin ? ['payments', 'analytics'] : ['payments', 'analytics', 'salary']
+  const activeSection = allowedTabs.includes(tabParam)
+    ? tabParam
+    : (allowedTabs.includes(defaultSection) ? defaultSection : 'payments')
 
   useTelegramBackButton(() => navigate(isAdmin ? '/admin/home' : '/teacher/home'))
 
@@ -356,8 +361,8 @@ export default function TeacherFinance({ defaultSection = 'payments' }) {
         {/* Clean compact header */}
         <header className="mb-4 flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="m3-display-md truncate">{t('teacherFinance.title')}</h1>
-            <p className="text-m3-body-sm text-on-surface-variant truncate">{t('teacherFinance.subtitle')}</p>
+            <h1 className="m3-display-md">{t('teacherFinance.title')}</h1>
+            <p className="text-m3-body-sm text-on-surface-variant leading-snug">{t('teacherFinance.subtitle')}</p>
           </div>
           <button
             type="button"
@@ -373,15 +378,18 @@ export default function TeacherFinance({ defaultSection = 'payments' }) {
           </button>
         </header>
 
-        {/* Segmented M3 tab bar: To'lovlar | Analitika */}
+        {/* Segmented M3 tab bar: To'lovlar | Analitika | Maosh (teachers) */}
         <div
           role="tablist"
           aria-label={t('teacherFinance.title')}
-          className="grid grid-cols-2 gap-1 p-1 rounded-full bg-surface-container border border-outline-variant/40 mb-5"
+          className={`grid gap-1 p-1 rounded-full bg-surface-container border border-outline-variant/40 mb-5 ${
+            isAdmin ? 'grid-cols-2' : 'grid-cols-3'
+          }`}
         >
           {[
             { id: 'payments', label: t('teacherFinance.tabPayments'), Icon: Wallet },
             { id: 'analytics', label: t('teacherFinance.tabAnalytics'), Icon: BarChart3 },
+            ...(!isAdmin ? [{ id: 'salary', label: t('nav.salary'), Icon: Coins }] : []),
           ].map(({ id, label, Icon }) => {
             const active = activeSection === id
             return (
@@ -391,14 +399,14 @@ export default function TeacherFinance({ defaultSection = 'payments' }) {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setActiveSection(id)}
-                className={`m3-press h-10 rounded-full text-m3-label-lg flex items-center justify-center gap-1.5 transition-colors ${
+                className={`m3-press h-10 px-2 rounded-full text-xs font-bold flex items-center justify-center gap-1 transition-colors min-w-0 ${
                   active
                     ? 'bg-primary text-on-primary shadow-sm'
                     : 'text-on-surface-variant hover:text-on-surface'
                 }`}
               >
-                <Icon size={16} aria-hidden="true" />
-                <span>{label}</span>
+                <Icon size={15} className="shrink-0" aria-hidden="true" />
+                <span className="truncate">{label}</span>
               </button>
             )
           })}
@@ -406,6 +414,8 @@ export default function TeacherFinance({ defaultSection = 'payments' }) {
 
         {activeSection === 'analytics' ? (
           <AnalyticsPanel telegramId={telegramId} t={t} lang={lang} />
+        ) : activeSection === 'salary' && !isAdmin ? (
+          <SalaryPanel telegramId={telegramId} t={t} lang={lang} haptic={haptic} />
         ) : (
         <>
         {/* Month filter chips */}
