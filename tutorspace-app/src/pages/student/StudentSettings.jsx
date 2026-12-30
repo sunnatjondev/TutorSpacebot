@@ -11,6 +11,7 @@ import { useI18n } from '../../i18n/index.jsx'
 import { upsertTelegramUser, updateNotificationPreferences } from '../../hooks/api/auth'
 import { createParentInvite, deleteUserAccount } from '../../lib/backend'
 import { clearAccountStorage } from '../../utils/storage'
+import { TestLabPanel } from '../../components/dev/TestLabPanel.jsx'
 
 function NotificationToggle({ value, onChange }) {
   return (
@@ -204,6 +205,7 @@ export default function StudentSettings() {
             <Trash2 size={18} /> {t('settings.deleteAccount')}
           </button>
         </div>
+        <TestLabPanel />
       </div>
       <BottomNav role="student" />
     </div>

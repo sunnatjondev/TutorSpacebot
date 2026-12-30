@@ -1,7 +1,17 @@
 import { fetchTrustedUser, saveTrustedRole, updateUserSettings } from '../../lib/backend'
+import { LS_IS_SUPERADMIN_KEY } from '../../lib/constants'
 
 export async function upsertTelegramUser() {
-  const { user } = await fetchTrustedUser()
+  const { user, isSuperAdmin } = await fetchTrustedUser()
+  try {
+    if (isSuperAdmin === true) {
+      localStorage.setItem(LS_IS_SUPERADMIN_KEY, 'true')
+    } else if (isSuperAdmin === false) {
+      localStorage.removeItem(LS_IS_SUPERADMIN_KEY)
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
   return user
 }
 

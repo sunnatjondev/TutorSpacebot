@@ -48,11 +48,22 @@ async function requestBackend(path, payload = {}) {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
 
+  /** @type {Record<string, string>} */
+  const headers = { 'content-type': 'application/json' }
+  try {
+    const actAs = localStorage.getItem('ts_test_act_as')
+    if (actAs && ['teacher', 'student', 'parent', 'referral'].includes(actAs)) {
+      headers['X-Test-Act-As'] = actAs
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+
   let response
   try {
     response = await fetch(`${backendUrl}${path}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers,
       body: JSON.stringify({ ...payload, initData }),
       signal: controller.signal,
     })
@@ -336,5 +347,15 @@ export const httpClient = {
   },
   toggleAutoRenew(autoRenew) {
     return requestBackend('/api/billing/auto-renew', { autoRenew })
+  },
+
+  fetchTestLabStatus() {
+    return requestBackend('/api/dev/test-lab/status')
+  },
+  testLabConsumeLink({ profile, startParam }) {
+    return requestBackend('/api/dev/test-lab/consume-link', { profile, startParam })
+  },
+  testLabReset({ profile = 'all' } = {}) {
+    return requestBackend('/api/dev/test-lab/reset', { profile })
   },
 }

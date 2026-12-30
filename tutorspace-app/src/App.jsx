@@ -13,6 +13,7 @@ import {
   showTelegramAlert,
 } from './lib/telegram/bridge.js'
 import RouteGuard from './components/RouteGuard'
+import { TestLabFloatingPill } from './components/dev/TestLabPanel.jsx'
 
 const PreviewRoleSwitcher = import.meta.env.VITE_PREVIEW_MOCK === 'true'
   ? lazy(() => import('./dev/PreviewRoleSwitcher.jsx'))
@@ -287,6 +288,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
+      <TestLabFloatingPill />
       {PreviewRoleSwitcher && (
         <Suspense fallback={null}>
           <PreviewRoleSwitcher />

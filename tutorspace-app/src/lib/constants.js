@@ -4,4 +4,5 @@ export const LS_THEME_KEY = 'tutorspace-theme'
 export const LS_LANG_KEY = 'tutorspace_lang'
 export const LS_PREVIEW_ROLE_KEY = 'ts_preview_role'
 export const LS_PREVIEW_SUBSCRIPTION_KEY = 'ts_preview_subscription'
-
+export const LS_TEST_ACT_AS_KEY = 'ts_test_act_as'
+export const LS_IS_SUPERADMIN_KEY = 'ts_is_superadmin'

@@ -276,3 +276,17 @@ export function cancelBillingOrder(orderId) {
 export function toggleAutoRenew(autoRenew) {
   return apiClient.toggleAutoRenew(autoRenew)
 }
+
+// ─── Superadmin-only Test Lab API ─────────────────────────
+
+export function fetchTestLabStatus() {
+  return apiClient.fetchTestLabStatus?.() ?? Promise.resolve({ ok: false, profiles: [] })
+}
+
+export function testLabConsumeLink(params) {
+  return apiClient.testLabConsumeLink?.(params) ?? Promise.reject(new Error('Test Lab unavailable in mock mode'))
+}
+
+export function testLabReset(params) {
+  return apiClient.testLabReset?.(params) ?? Promise.resolve({ ok: true, removedTelegramIds: [] })
+}

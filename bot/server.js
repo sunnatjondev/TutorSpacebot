@@ -6,6 +6,8 @@ import { validate, validationSchemas } from './validation.js'
 import { getUrlOrigin } from './helpers.js'
 import { hasSupabase } from './config.js'
 import { isMutatingApiRoute } from './lib/subscriptionAccess.js'
+import { resolveTestActor } from './lib/testLab.js'
+import { isSuperAdmin } from './db.js'
 import { enforceSubscriptionWriteAccess } from './services/subscriptionService.js'
 import * as authService from './services/authService.js'
 import * as groupService from './services/groupService.js'
@@ -16,6 +18,7 @@ import * as teacherService from './services/teacherService.js'
 import * as userService from './services/userService.js'
 import * as exportService from './services/exportService.js'
 import * as adminService from './services/adminService.js'
+import * as testLabService from './services/testLabService.js'
 
 const MAX_BODY_BYTES = 1_000_000 // 1 MB
 
@@ -91,6 +94,10 @@ const apiRoutes = {
 
   '/api/user/settings': userService.handleUserSettings,
   '/api/user/delete': userService.handleUserDelete,
+
+  '/api/dev/test-lab/status': testLabService.handleTestLabStatus,
+  '/api/dev/test-lab/consume-link': testLabService.handleTestLabConsumeLink,
+  '/api/dev/test-lab/reset': testLabService.handleTestLabReset,
 }
 
 export function getAllowedOrigins() {
@@ -119,7 +126,7 @@ function buildHeaders(corsOrigin, contentType = 'application/json') {
   const headers = {
     Vary: 'Origin',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Test-Act-As',
   }
   if (contentType) headers['Content-Type'] = contentType
   if (corsOrigin) headers['Access-Control-Allow-Origin'] = corsOrigin
@@ -268,14 +275,22 @@ export function createApiServer(options = {}) {
         return
       }
 
-      if (typeof enforceWriteAccess === 'function' && isMutatingApiRoute(url.pathname)) {
-        await enforceWriteAccess(telegramUser, body)
+      const isTestLabRoute = url.pathname.startsWith('/api/dev/test-lab/')
+      const effectiveUser = isTestLabRoute
+        ? telegramUser
+        : resolveTestActor(telegramUser, req.headers['x-test-act-as'])
+
+      if (!isTestLabRoute && typeof enforceWriteAccess === 'function' && isMutatingApiRoute(url.pathname)) {
+        await enforceWriteAccess(effectiveUser, body)
       }
 
       const schema = validationSchemas[url.pathname]
       const validatedBody = schema ? validate(body, schema) : body
 
-      const result = await handler(telegramUser, validatedBody)
+      const result = await handler(effectiveUser, validatedBody)
+      if (url.pathname === '/api/auth/session' && result && typeof result === 'object') {
+        result.isSuperAdmin = isSuperAdmin(telegramUser)
+      }
       sendJson(res, 200, result, corsOrigin)
     } catch (error) {
       const status = Number.isInteger(error?.status) && error.status >= 400 && error.status < 600

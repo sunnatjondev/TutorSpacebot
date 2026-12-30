@@ -7,6 +7,7 @@ import { useTelegram } from '../../hooks/useTelegram'
 import { useI18n } from '../../i18n/index.jsx'
 import { deleteUserAccount } from '../../lib/backend'
 import { clearAccountStorage } from '../../utils/storage'
+import { TestLabPanel } from '../../components/dev/TestLabPanel.jsx'
 
 export default function ParentSettings() {
   const { user, haptic, showConfirm, showAlert } = useTelegram()
@@ -109,6 +110,7 @@ export default function ParentSettings() {
             <Trash2 size={18} /> {t('settings.deleteAccount')}
           </button>
         </div>
+        <TestLabPanel />
       </div>
       <BottomNav role="parent" />
     </div>
